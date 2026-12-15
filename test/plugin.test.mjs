@@ -116,7 +116,7 @@ test("work → pack → done logs to the Daily Jot, marks the task and starts a 
   assert.equal(t.tasks["task-1"].content, "Write report");
   assert.equal(view.taskCount, 1);
   assert.deepEqual(t.logLines(), [
-    "- 09:26 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 26m",
+    "- 09:26 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m",
   ]);
   assert.match(t.jotNote.content, /## Pomodoro Log\n- 09:26/);
 });
@@ -151,6 +151,24 @@ test("extending by 5 minutes counts toward the logged minutes", async () => {
   assert.equal((await t.embed("state")).phase, "pack");
   await t.embed("pack");
   assert.match(t.logLines()[0], / 30m$/);
+});
+
+test("time spent waiting for confirmation isn't logged as worked", async () => {
+  for (const [action, minutes] of [["pack", 25], ["unripe", 25], ["extend", 30]]) {
+    const t = setup();
+    await t.start();
+    t.advance(25);
+    await t.embed("state");
+    t.advance(9);
+    await t.embed(action);
+    if (action === "extend") {
+      t.advance(5);
+      await t.embed("state");
+      t.advance(3);
+      await t.embed("pack");
+    }
+    assert.match(t.logLines()[0], new RegExp(` ${minutes}m( unfocused)?$`), action);
+  }
 });
 
 test("pack and extend can be chosen from the alert", async () => {

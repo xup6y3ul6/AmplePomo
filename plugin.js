@@ -408,18 +408,20 @@
     await this._logToDailyJot(app, s.task, minutes, now, { marker: this.constants.UNRIPE, suffix: " unfocused", id: s.pomoId });
   },
 
-  // Minutes worked on the current pomodoro, excluding pauses (at least 1).
+  // Minutes worked on the current pomodoro, excluding pauses and waiting for confirmation (at least 1).
   _workedMinutes(s, now) {
-    // While paused, the clock stopped at endsAt - pausedRemaining.
-    const workedUntil = s.pausedRemaining != null ? s.endsAt - s.pausedRemaining : now;
+    // While paused, the clock stopped at endsAt - pausedRemaining; once time is up, at phaseStart.
+    const workedUntil = s.pausedRemaining != null ? s.endsAt - s.pausedRemaining : s.phase === "pack" ? s.phaseStart : now;
     return Math.max(1, Math.round((workedUntil - s.pomoStart) / 60000));
   },
 
   async _extend(app) {
     await this._reconcile(app);
-    if (this._state.phase !== "pack") return;
+    const s = this._state;
+    if (s.phase !== "pack") return;
     const now = this._now();
-    this._set({ phase: "work", phaseStart: now, endsAt: now + this.constants.EXTEND_MINUTES * 60000 });
+    // Waiting for confirmation isn't work: shift the start forward by the time since time was up.
+    this._set({ phase: "work", pomoStart: s.pomoStart + now - s.phaseStart, phaseStart: now, endsAt: now + this.constants.EXTEND_MINUTES * 60000 });
     await this._persist(app);
   },
 

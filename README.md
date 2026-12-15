@@ -111,7 +111,7 @@ In today's Daily Jot:
 - 14:25 🫑 Review PR ([note](https://www.amplenote.com/notes/...)) 25m unconfirmed · miaaz2-0qd3ut
 ```
 
-- Minutes are the time actually worked, including "+5 min" extensions and excluding pauses.
+- Minutes are the time actually worked: "+5 min" extensions count, pauses and the time spent waiting for you to confirm don't.
 - ✅ means the task was finished with that pomodoro.
 - 🫑 … unfocused is an unripe pomodoro, marked "Not focused". It doesn't count.
 - 🫑 … unconfirmed is a pomodoro that wasn't confirmed within the confirmation window. It doesn't count either.
