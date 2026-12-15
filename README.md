@@ -2,7 +2,7 @@
 
 A task-linked Pomodoro timer for Amplenote. Start a pomodoro from any task in one click. Finished pomodoros are logged to today's Daily Jot, and the task's text is never changed.
 
-- **Start from a task**: use any task's `!` menu, or pick one from today's scheduled tasks in the sidebar.
+- **Start from a task**: use any task's `!` menu, or pick one of today's scheduled tasks (from your task domains) in the sidebar.
 - **Confirm when time's up**: a chime plays and you press "Pomodoro done ✓" to count it, or "+5 min" to keep going. If you don't confirm within the confirmation window, the pomodoro is logged as unripe 🫑 (unconfirmed) and doesn't count.
 - **Finish early**: if the task is done before time is up, press "✓ Task done". The pomodoro counts with the minutes actually worked, and the task is checked off.
 - **Not focused 🫑**: if you didn't really focus, mark the pomodoro as unripe. It's logged with 🫑 so you can look back on it, but it doesn't count, and there's no break.
@@ -15,9 +15,9 @@ A task-linked Pomodoro timer for Amplenote. Start a pomodoro from any task in on
 
 ## Install
 
-Install AmplePomo from the [Amplenote Plugin Directory](https://www.amplenote.com/plugins): search for "AmplePomo" and press "Install".
+Once AmplePomo is listed in the [Amplenote Plugin Directory](https://www.amplenote.com/plugins), install it from there: search for "AmplePomo" and press "Install".
 
-To install it by hand instead (for example, to try a change):
+Until then, or to try a change, install it by hand:
 
 1. Create a new note in Amplenote, for example "AmplePomo Plugin".
 2. Paste this table:
@@ -48,7 +48,7 @@ To install it by hand instead (for example, to try a change):
 | Mark it as not focused | "🫑 Not focused" in the sidebar or the time's-up dialog, or `Ctrl/Cmd-O` → "AmplePomo: Not focused 🫑" |
 | Discard the current pomodoro | "■ Discard" in the sidebar, or `Ctrl/Cmd-O` → "AmplePomo: Stop" |
 
-"Today's scheduled tasks" lists unfinished tasks whose start time is today (the ones on your calendar), sorted by time, no matter which note they live in. The list refreshes every 5 minutes, or press ↻.
+"Today's scheduled tasks" lists unfinished tasks whose start time is today (the ones on your calendar), sorted by time. It covers the notes in your task domains; a task in a note outside them won't be listed, but you can still start it from its `!` menu. The list refreshes every 5 minutes, or press ↻.
 
 Sidebar buttons by phase:
 
@@ -120,7 +120,7 @@ In today's Daily Jot:
 
 ## Settings
 
-Enter numbers (minutes or pomodoros) on the plugin's settings page. Leave a setting empty to use its default.
+Enter numbers (minutes or pomodoros) on the plugin's settings page. Leave a setting empty to use its default; a value that isn't a positive number, or is over 1440, also falls back to the default.
 
 | Setting | Meaning | Default |
 |---|---|---|

@@ -16,4 +16,6 @@ First public release.
 - If a task can't be checked off, you're told, the pomodoro still counts, and the task stays open and current.
 - Counts for tasks that were finished, dismissed or deleted outside the plugin are cleared once a day.
 - The "Pack window minutes" setting is now "Confirmation window minutes". The old name still works.
-- Setting values that would round to 0 are treated as 1.
+- "Pomodoros before …" settings that would round to 0 are treated as 1. A setting that isn't a positive number, or is over 1440, uses its default.
+- Logged minutes are the time actually worked: "+5 min" extensions count, pauses and the wait for confirmation don't.
+- Each log line ends with its pomodoro's id, so a pomodoro is logged only once. A line that can't be written is kept and written later.
