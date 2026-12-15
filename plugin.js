@@ -97,9 +97,8 @@
       resume: () => this._resume(app),
       stop: () => this._stop(app),
     };
-    // Commands carry the token of the view the sidebar was showing. One without it, or meant for
-    // another pomodoro or phase (the timer moved on, e.g. on another device), is ignored and the
-    // sidebar gets the current view. "start" names its task instead, and asks before replacing one.
+    // Commands carry the token of the view they came from; one without it, or for a pomodoro or phase that
+    // has moved on (e.g. on another device), just gets the current view. "start" asks before replacing one.
     const stale = action !== "start" && arg !== this._token(this._state);
     if (Object.hasOwn(handlers, action) && !stale) await handlers[action]();
     return this._view(app, this._state);
@@ -176,8 +175,7 @@
     if (!raw) return null;
     try {
       const saved = JSON.parse(raw);
-      // Valid JSON isn't necessarily a valid state: check what the timer relies on.
-      // Fields older versions didn't save may be missing; the defaults fill them in.
+      // Valid JSON isn't necessarily a valid state: check what the timer relies on (missing fields get defaults).
       const has = (key, test) => saved[key] == null || test(saved[key]);
       const count = n => Number.isInteger(n) && n >= 0;
       const active = saved && saved.phase !== "idle", working = saved && (saved.phase === "work" || saved.phase === "pack");
@@ -210,11 +208,8 @@
     this._set({ phase: "idle", pomoStart: null, phaseStart: null, endsAt: null, pausedRemaining: null });
   },
 
-  // Callers _set() and then _persist() with no await in between, so the stamp
-  // below always belongs to the change being saved. Given `previous` (the state before
-  // that change), a refused save puts it back, unless something newer happened meanwhile,
-  // asks the user to try again and returns false. (If the save did land despite the error,
-  // the saved copy is newer and wins on the next load.)
+  // Callers _set() then _persist() with no await between. Given `previous`, a refused save puts it back
+  // (unless the state moved on) and returns false; one that landed anyway is newer and wins on the next load.
   async _persist(app, previous) {
     const saving = this._set({ updatedAt: Math.max(this._now(), (this._state.updatedAt || 0) + 1) });
     try {
@@ -230,8 +225,7 @@
     }
   },
 
-  // Settling a pomodoro (saving it, checking the task off) runs alone: every entry point waits
-  // for it in _reconcile, so nothing reads, logs or saves a half-settled state meanwhile.
+  // Settling a pomodoro runs alone: entry points wait for it in _reconcile, so nothing sees it half-done.
   _alone(settling) {
     this._settling = settling.catch(() => {});
     return settling;
@@ -264,16 +258,14 @@
     await this._persist(app);
   },
 
-  // The phase _reconcile would move to right now, without saving, logging or alerting
-  // anything: appOption checks only decide whether to show an option.
+  // The phase _reconcile would move to now, without saving, logging or alerting (for appOption checks).
   _phaseNow(app) {
     const s = this._load(app), now = this._now();
     if (s.phase === "idle" || s.pausedRemaining != null || now < s.endsAt) return s.phase;
     return s.phase === "work" && now < s.endsAt + this._config(app).packMs ? "pack" : "idle";
   },
 
-  // Applies time-driven transitions. Idempotent; every entry point calls it first, so the
-  // actions below (_again, _pack, _finish, _unripe, _extend, _pause, _resume, _stop) don't.
+  // Applies time-driven transitions. Idempotent; every entry point calls it first, the actions below don't.
   async _reconcile(app) {
     await this._settling;
     this._load(app);
@@ -497,12 +489,9 @@
   // Logging
   // ===========================================================================
 
-  // The Daily Jot line for the pomodoro in `s` (the state before settling it), as of `at`.
-  // It goes to the Daily Jot of the day time was up, so confirming just after midnight and
-  // settling as unconfirmed (maybe on another device) both look in the same note.
-  // Settling saves it in pendingLogs, together with the new state, and then writes it, so it
-  // isn't lost if writing fails or the plugin stops in between. Once written, it ends with
-  // the pomodoro's id, which keeps it from being written twice.
+  // The log line for the pomodoro in `s` (the state before settling it), as of `at`, for the Daily Jot of the
+  // day time was up. It's saved in pendingLogs with the settled state, then written ending with the
+  // pomodoro's id, which reduces duplicates.
   _logEntry(s, at, marker, suffix) {
     const taskPart = s.task
       ? ` ${s.task.text}${s.task.noteUUID ? ` ([note](https://www.amplenote.com/notes/${s.task.noteUUID}))` : ""}`
@@ -512,17 +501,13 @@
 
   async _writeLog(app, { id, at, line: text }) {
     const line = `${text} · ${id}`;
-    // The Daily Jot may not exist yet (nobody has opened it that day). The note
-    // interface still works then, and creates the note on the first write, so
-    // go through it rather than through jot.uuid, which a future note doesn't have.
+    // The Daily Jot may not exist yet: the note interface creates it on the first write (jot.uuid would be missing).
     const jot = await app.notes.dailyJot(Math.floor(at / 1000));
     if (!jot) throw new Error("Daily Jot not found");
     const content = await jot.content();
     // Already there (written before, maybe by another device), even if its text was edited since.
     if (content.split("\n").some(other => other.trimEnd().endsWith(` · ${id}`))) return;
-
-    // Only touch the log section if this parser and Amplenote agree where it is (or that there's
-    // none), and that there's only one; never guess.
+    // Only touch a log section this parser and Amplenote agree on (or agree there's none); never guess.
     const { position, duplicate, body } = this._findSection(content, this.constants.LOG_HEADING);
     if (content.trim()) {
       const headings = (await jot.sections()).filter(section => section.heading).map(section => section.heading.text);
@@ -536,8 +521,7 @@
     await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
   },
 
-  // The pending log lines plus `entries` (by id), oldest first. Only the latest 20 are kept, so a
-  // Daily Jot that stays unwritable can't make the saved state grow without end.
+  // The pending log lines plus `entries` (by id), oldest first; only the latest 20 are kept, to bound the state.
   _pendingWith(app, entries) {
     const pending = this._state.pendingLogs.concat(entries.filter(entry => !this._state.pendingLogs.some(other => other.id === entry.id)))
       .sort((a, b) => a.at - b.at);
@@ -546,9 +530,8 @@
     return pending;
   },
 
-  // Writes the pending log lines one by one: one that fails stays pending without holding up the
-  // others. A just-settled pomodoro's line (`newId`) is written right away, and the user is told if
-  // it can't be; the others are retried at most once a minute.
+  // Writes pending log lines one by one; one that fails stays pending without holding up the others. A new
+  // line (`newId`) is written right away, and the user is told if it fails; others wait a minute between tries.
   async _writeLogs(app, newId) {
     const due = this._now() >= (this._retryAt || 0);
     const todo = this._state.pendingLogs.filter(entry => due || entry.id === newId);
@@ -562,15 +545,12 @@
       } catch (error) {
         console.error("AmplePomo: failed to log to Daily Jot", error);
         this._retryAt = this._now() + 60000;
-        if (entry.id === newId) {
-          this._notify(app, `🍅 Couldn't write to the Daily Jot of ${new Date(entry.at).toDateString()} (${error.message}). ` +
-            "The line is kept, and AmplePomo will try again.");
-        }
+        if (entry.id === newId) this._notify(app, `🍅 Couldn't write to the Daily Jot of ${new Date(entry.at).toDateString()} ` +
+          `(${error.message}). The line is kept, and AmplePomo will try again.`);
       }
     }
     this._writing = false;
-    // Go on from the newest state, which may have been saved meanwhile (here or on another device),
-    // and save it only if lines were written.
+    // Go on from the newest state (it may have been saved meanwhile, here or elsewhere); save if lines were written.
     const pending = this._load(app).pendingLogs.filter(entry => !written.includes(entry.id));
     if (pending.length < this._state.pendingLogs.length) {
       this._set({ pendingLogs: pending });
@@ -578,9 +558,8 @@
     }
   },
 
-  // Finds the section whose heading reads `heading` (as plain text, without links or paired formatting):
-  // its body, its heading's position among all headings (-1 if there's none), and whether another
-  // heading reads the same. As in Amplenote, a section ends at the next heading of any level or at a
+  // The section headed `heading` (as plain text): its body, its heading's position among all headings (-1 if
+  // none), and whether another heading reads the same. As in Amplenote, a section ends at any heading or
   // horizontal rule, and lines in a fenced code block (closed only by a matching fence) are neither.
   _findSection(markdown, heading) {
     let fence = null, headings = 0, position = -1, duplicate = false, body = null, lines = null;
@@ -705,8 +684,7 @@
     return new Date(ms).toTimeString().slice(0, 5);
   },
 
-  // The latest pomodoro's id, marked during its break, so the pomodoro's own pause or stop can't act
-  // on the break. (Saves from before ids were kept after a pomodoro have none: updatedAt stands in.)
+  // The latest pomodoro's id, marked on its break so its own pause or stop can't act there (else updatedAt).
   _token(s) {
     return `${s.phase === "break" ? "break:" : ""}${s.pomoId || s.updatedAt}`;
   },
