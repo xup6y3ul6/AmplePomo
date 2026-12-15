@@ -562,7 +562,7 @@ test("the app option picks a task from today's schedule", async () => {
   const t = setup();
   t.addTask({ uuid: "late", content: "Review PR", startAt: at(15) });
   t.app.promptResponse = "late";
-  await t.plugin.appOption["Pomodoro: Start a task from today"].call(t.plugin, t.app);
+  await t.plugin.appOption["Start a task from today"].call(t.plugin, t.app);
   assert.deepEqual(t.prompts[0].options.inputs[0].options, [{ label: "15:00 Review PR", value: "late" }]);
   assert.equal(t.plugin._state.phase, "work");
   assert.equal(t.plugin._state.task.uuid, "late");
@@ -571,7 +571,7 @@ test("the app option picks a task from today's schedule", async () => {
 
 test("the app option explains when nothing is scheduled today", async () => {
   const t = setup();
-  await t.plugin.appOption["Pomodoro: Start a task from today"].call(t.plugin, t.app);
+  await t.plugin.appOption["Start a task from today"].call(t.plugin, t.app);
   assert.equal(t.prompts.length, 0);
   assert.match(t.alerts[0].message, /No tasks are scheduled/);
 });
@@ -838,10 +838,10 @@ test("not focused only applies to a running pomodoro, and only once", async () =
   const t = setup();
   await t.embed("unripe");
   assert.equal(t.logLines().length, 0);
-  assert.equal(await t.plugin.appOption["Pomodoro: Not focused 🫑"].check.call(t.plugin, t.app), false);
+  assert.equal(await t.plugin.appOption["Not focused 🫑"].check.call(t.plugin, t.app), false);
 
   await t.start();
-  assert.equal(await t.plugin.appOption["Pomodoro: Not focused 🫑"].check.call(t.plugin, t.app), true);
+  assert.equal(await t.plugin.appOption["Not focused 🫑"].check.call(t.plugin, t.app), true);
   t.advance(25);
   await t.embed("state");
   await t.embed("pack");
@@ -858,9 +858,9 @@ test("menu checks only look: they don't save, log or alert", async () => {
   const saved = t.app.settings.pomoState;
   const check = name => t.plugin.appOption[name].check.call(t.plugin, t.app);
   t.advance(25);
-  assert.deepEqual([check("Pomodoro: Confirm done ✓"), check("Pomodoro: Not focused 🫑"), check("Pomodoro: Stop")], [true, true, true]);
+  assert.deepEqual([check("Confirm done ✓"), check("Not focused 🫑"), check("Stop")], [true, true, true]);
   t.advance(10);
-  assert.deepEqual([check("Pomodoro: Confirm done ✓"), check("Pomodoro: Not focused 🫑"), check("Pomodoro: Stop")], [false, false, false]);
+  assert.deepEqual([check("Confirm done ✓"), check("Not focused 🫑"), check("Stop")], [false, false, false]);
   assert.equal(t.app.settings.pomoState, saved);
   assert.equal(t.alerts.length, 0);
   assert.equal(t.logLines().length, 0);

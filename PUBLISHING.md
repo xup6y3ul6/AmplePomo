@@ -43,7 +43,7 @@ The directory shows this cell on the listing page. Paste the text below into it,
 
 > **Start a pomodoro from any task, without changing its text.**
 >
-> **Start:** open a task's `!` menu → "🍅 Start Pomodoro". Or open the sidebar timer and pick one of today's scheduled tasks. On mobile, use `Ctrl/Cmd-O` → "Pomodoro: Start a task from today".
+> **Start:** open a task's `!` menu → "🍅 Start Pomodoro". Or open the sidebar timer and pick one of today's scheduled tasks. On mobile, use `Ctrl/Cmd-O` → "AmplePomo: Start a task from today".
 >
 > **How it works:** when time is up, a chime plays. Press "Pomodoro done ✓" to count the pomodoro, or "+5 min" to keep going. If you don't confirm within the confirmation window (10 minutes by default), the pomodoro is logged as unripe 🫑 and doesn't count. Finished early? Press "✓ Task done": the pomodoro counts with the minutes you worked, and the task is checked off. Didn't really focus? Press "🫑 Not focused": the pomodoro is logged as unripe so you can look back on it, but it doesn't count. A 5-minute break follows each pomodoro, and every 4th one gets a 15-minute break. Each pomodoro is logged as one line under "Pomodoro Log" in today's Daily Jot. "⧉ Floating timer" opens an always-on-top countdown you can see from other apps (Chromium-based apps and browsers only).
 >

@@ -42,11 +42,11 @@ To install it by hand instead (for example, to try a change):
 | To | Do this |
 |---|---|
 | Start from a task | Task's `!` menu → "🍅 Start Pomodoro". Works for a task in any note |
-| Start from today's schedule | When the sidebar is idle, click a task under "Today's scheduled tasks"; or `Ctrl/Cmd-O` → "Pomodoro: Start a task from today" (also works on mobile) |
-| Reopen the timer | `Ctrl/Cmd-O` → "Pomodoro: Open timer" |
-| Confirm without the sidebar | `Ctrl/Cmd-O` → "Pomodoro: Confirm done ✓" |
-| Mark it as not focused | "🫑 Not focused" in the sidebar or the time's-up dialog, or `Ctrl/Cmd-O` → "Pomodoro: Not focused 🫑" |
-| Discard the current pomodoro | "■ Discard" in the sidebar, or `Ctrl/Cmd-O` → "Pomodoro: Stop" |
+| Start from today's schedule | When the sidebar is idle, click a task under "Today's scheduled tasks"; or `Ctrl/Cmd-O` → "AmplePomo: Start a task from today" (also works on mobile) |
+| Reopen the timer | `Ctrl/Cmd-O` → "AmplePomo: Open timer" |
+| Confirm without the sidebar | `Ctrl/Cmd-O` → "AmplePomo: Confirm done ✓" |
+| Mark it as not focused | "🫑 Not focused" in the sidebar or the time's-up dialog, or `Ctrl/Cmd-O` → "AmplePomo: Not focused 🫑" |
+| Discard the current pomodoro | "■ Discard" in the sidebar, or `Ctrl/Cmd-O` → "AmplePomo: Stop" |
 
 "Today's scheduled tasks" lists unfinished tasks whose start time is today (the ones on your calendar), sorted by time, no matter which note they live in. The list refreshes every 5 minutes, or press ↻.
 

@@ -21,7 +21,7 @@
   },
 
   appOption: {
-    "Pomodoro: Start a task from today": async function(app) {
+    "Start a task from today": async function(app) {
       await this._reconcile(app);
       const tasks = await this._todayTasks(app);
       if (!tasks.length) {
@@ -37,11 +37,11 @@
       });
       if (uuid) await this._startByUUID(app, uuid);
     },
-    "Pomodoro: Open timer": async function(app) {
+    "Open timer": async function(app) {
       await this._reconcile(app);
       await this._openTimer(app);
     },
-    "Pomodoro: Confirm done ✓": {
+    "Confirm done ✓": {
       check(app) {
         return this._phaseNow(app) === "pack";
       },
@@ -49,7 +49,7 @@
         await this._pack(app);
       },
     },
-    "Pomodoro: Not focused 🫑": {
+    "Not focused 🫑": {
       check(app) {
         const phase = this._phaseNow(app);
         return phase === "work" || phase === "pack";
@@ -58,7 +58,7 @@
         await this._unripe(app);
       },
     },
-    "Pomodoro: Stop": {
+    "Stop": {
       check(app) {
         return this._phaseNow(app) !== "idle";
       },
