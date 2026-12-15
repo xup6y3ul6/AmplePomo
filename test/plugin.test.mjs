@@ -734,6 +734,61 @@ test("the sidebar's script parses, even with a task named like a closing script 
 });
 
 
+// Runs the sidebar's script against a bare-bones fake DOM, enough for the floating timer.
+function runSidebar(html, requestPictureInPicture) {
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  const created = [], stopped = [], clicks = [], ids = {};
+  const element = tag => {
+    const listeners = {};
+    const el = {
+      tag, style: {}, dataset: {}, readyState: 1, textContent: "",
+      appendChild: child => child, remove() { el.removed = true; },
+      addEventListener: (type, listener) => { listeners[type] = listener; },
+      set innerHTML(value) {},
+      getContext: () => new Proxy({}, { get: (target, key) => key === "measureText" ? () => ({ width: 0 }) : () => {} }),
+      captureStream: () => ({ getTracks: () => [{ stop: () => stopped.push(el) }] }),
+      play: async () => {},
+      requestPictureInPicture: () => requestPictureInPicture(el),
+      fire: type => listeners[type](),
+    };
+    created.push(el);
+    return el;
+  };
+  const document = {
+    pictureInPictureEnabled: true, body: element("body"),
+    getElementById: id => ids[id] || (ids[id] = element(id)),
+    createElement: element,
+    addEventListener: (type, listener) => clicks.push(listener),
+  };
+  const window = { callAmplenotePlugin: () => new Promise(() => {}) };
+  new Function("document", "window", "navigator", "HTMLCanvasElement", "matchMedia", "Worker", "setInterval", "setTimeout", script)(
+    document, window, {}, { prototype: { captureStream() {} } }, () => ({ matches: false }),
+    function() { throw new Error("no workers"); }, () => {}, () => {});
+  const click = action => clicks.forEach(listener => listener({ target: { closest: () => ({ dataset: { action } }) } }));
+  return { click, videos: () => created.filter(el => el.tag === "video"), stopped };
+}
+
+test("the floating timer's stream stops when its window closes or can't open, and a second click doesn't ask twice", async () => {
+  const t = setup();
+  await t.start();
+  let requests = 0, answer;
+  const ui = runSidebar(await t.plugin.renderEmbed(t.app), () => { requests++; return new Promise((resolve, reject) => { answer = { resolve, reject }; }); });
+  assert.equal(ui.videos().length, 0); // nothing until it's asked for
+  ui.click("pip");
+  ui.click("pip");
+  assert.equal(requests, 1);
+  answer.reject(new Error("NotAllowedError"));
+  await t.flush();
+  assert.equal(ui.stopped.length, 1);
+  assert.ok(ui.videos()[0].removed);
+
+  ui.click("pip");
+  answer.resolve();
+  await t.flush();
+  ui.videos()[1].fire("leavepictureinpicture");
+  assert.equal(ui.stopped.length, 2);
+});
+
 test("lists today's scheduled tasks across domains, in start order, as plain text", async () => {
   const t = setup();
   t.addTask({ uuid: "late", content: "Review [PR](https://example.com/pr) **now** 🍅 🍅", startAt: at(15) });

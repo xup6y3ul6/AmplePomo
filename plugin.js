@@ -1051,13 +1051,17 @@
     pip.video.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;";
     document.body.appendChild(pip.video);
     pip.video.play().catch(function() {});
-    // Closing the window stops the stream; the next click sets it up again.
-    pip.video.addEventListener("leavepictureinpicture", function() {
-      pip.video.srcObject.getTracks().forEach(function(track) { track.stop(); });
-      pip.video.remove();
-      pip = { canvas: null, video: null };
-    });
+    pip.video.addEventListener("leavepictureinpicture", closePip);
+    pip.video.addEventListener("error", closePip);
     return true;
+  }
+
+  // When the window closes or can't open: stop the stream and the redrawing. The next click sets them up again.
+  function closePip() {
+    if (!pip.video) return;
+    pip.video.srcObject.getTracks().forEach(function(track) { track.stop(); });
+    pip.video.remove();
+    pip = { canvas: null, video: null };
   }
 
   function togglePip() {
@@ -1066,16 +1070,20 @@
       document.exitPictureInPicture().catch(function() {});
       return;
     }
+    if (pip.opening) return; // already on its way
     if (!setupPip()) {
       msg.textContent = "Picture-in-picture isn't available here.";
       return;
     }
+    pip.opening = true;
     var request = function() {
       pip.video.requestPictureInPicture().then(function() {
+        pip.opening = false;
         msg.textContent = "";
         updateMediaSession();
       }).catch(function(e) {
         msg.textContent = "Couldn't open the floating timer: " + (e && e.name) + " " + (e && e.message);
+        closePip();
       });
     };
     if (pip.video.readyState >= 1) request();
