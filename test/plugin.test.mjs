@@ -29,12 +29,21 @@ function setup({ settings = {}, taskContent = "Write report", jot = "# Today\n" 
     jotNote.exists = true;
     jotNote.content = atEnd ? jotNote.content + markdown : markdown + jotNote.content;
   };
+  // Like Amplenote: a section runs to the next heading of any level or a horizontal rule,
+  // not counting lines in code blocks; headings match without their formatting.
   const replaceSection = (markdown, { section }) => {
     const lines = jotNote.content.split("\n");
-    const start = lines.findIndex(line => line.replace(/^#+\s+/, "") === section.heading.text);
+    let fenced = false;
+    const breaks = lines.map(line => {
+      if (line.startsWith("```")) fenced = !fenced;
+      if (fenced || line.startsWith("```")) return null;
+      if (/^#{1,3}\s/.test(line)) return line.replace(/^#+\s+/, "").replace(/\*\*/g, "");
+      return /^(---|\*\*\*)$/.test(line) ? "" : null;
+    });
+    const start = breaks.indexOf(section.heading.text);
     if (start === -1) return false;
     let end = start + 1;
-    while (end < lines.length && !/^#{1,2}\s/.test(lines[end])) end++;
+    while (end < lines.length && breaks[end] == null) end++;
     lines.splice(start + 1, end - start - 1, ...markdown.split("\n"));
     jotNote.content = lines.join("\n");
     return true;
@@ -290,6 +299,33 @@ test("appends below an existing Pomodoro Log section, keeping later sections", a
     "# Today\n## Pomodoro Log\n- 08:00 🍅 Earlier 25m\n" +
       "- 09:25 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m\n## Notes\nhello",
   );
+});
+
+test("the log section ends at any heading or horizontal rule, but not at a # inside a code block", async () => {
+  for (const [before, after] of [
+    ["- 08:00 a", "### Personal\nprivate"],
+    ["- 08:00 a", "---\nafter the rule"],
+    ["- 08:00 a\n```\n# not a heading\n```", "## Notes\nhello"],
+  ]) {
+    const t = setup({ jot: `# Today\n## **Pomodoro Log**\n${before}\n${after}` });
+    await t.start();
+    t.advance(25);
+    await t.embed("state");
+    await t.embed("pack");
+    assert.equal(t.jotNote.content,
+      `# Today\n## **Pomodoro Log**\n${before}\n- 09:25 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m\n${after}`);
+  }
+});
+
+test("if Amplenote can't find the log section, a new one is added instead of losing the line", async () => {
+  const t = setup({ jot: "# Today\n## Pomodoro Log\n- 08:00 a\n" });
+  const dailyJot = t.app.notes.dailyJot;
+  t.app.notes.dailyJot = async timestamp => ({ ...(await dailyJot(timestamp)), replaceContent: async () => false });
+  await t.start();
+  t.advance(25);
+  await t.embed("state");
+  await t.embed("pack");
+  assert.match(t.jotNote.content, /- 08:00 a\n## Pomodoro Log\n- 09:25 🍅 Write report .* 25m\n$/);
 });
 
 test("a deleted task doesn't break logging", async () => {

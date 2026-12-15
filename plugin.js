@@ -449,11 +449,10 @@
       const line = `- ${this._clock(now)} ${marker}${taskPart} ${minutes}m${suffix}`;
 
       const body = this._sectionBody(await jot.content(), this.constants.LOG_HEADING);
-      if (body == null) {
+      const merged = body && body.trim() ? `${body.trimEnd()}\n${line}` : line;
+      // replaceContent returns false when Amplenote doesn't find the section: add one rather than lose the line.
+      if (body == null || (await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } })) === false) {
         await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
-      } else {
-        const merged = body.trim() ? `${body.trimEnd()}\n${line}` : line;
-        await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } });
       }
     } catch (error) {
       console.error("AmplePomo: failed to log to Daily Jot", error);
@@ -461,23 +460,22 @@
     }
   },
 
-  // Returns the markdown under `heading` up to the next heading of the same or
-  // higher level, or null when the heading isn't there.
+  // Returns the markdown of the section under `heading`, or null when the heading isn't there.
+  // As in Amplenote, a section ends at the next heading of any level or at a horizontal rule,
+  // and lines inside fenced code blocks are neither. Heading text is compared without formatting.
   _sectionBody(markdown, heading) {
-    const lines = (markdown || "").split("\n");
-    const start = lines.findIndex(line => {
-      const match = line.match(/^(#{1,6})\s+(.*?)\s*$/);
-      return match && match[2] === heading;
-    });
-    if (start === -1) return null;
-    const level = lines[start].match(/^#+/)[0].length;
-    let end = start + 1;
-    while (end < lines.length) {
-      const match = lines[end].match(/^(#{1,6})\s/);
-      if (match && match[1].length <= level) break;
-      end++;
+    let fenced = false, body = null;
+    for (const line of (markdown || "").split("\n")) {
+      if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+      const match = !fenced && line.match(/^#{1,6}\s+(.*?)\s*$/);
+      if (match || (!fenced && /^ {0,3}([-*_])( *\1){2,} *$/.test(line))) {
+        if (body) return body.join("\n");
+        if (match && match[1].replace(/[*_~`]/g, "") === heading) body = [];
+      } else if (body) {
+        body.push(line);
+      }
     }
-    return lines.slice(start + 1, end).join("\n");
+    return body && body.join("\n");
   },
 
   // Checks the task off in Amplenote. The task text itself is left alone.
