@@ -514,6 +514,39 @@ test("if saving a settled pomodoro is refused, nothing changes and it can be tri
   assert.deepEqual(t.logLines(), ["- 09:12 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 12m ✅"]);
 });
 
+test("other calls wait until a pomodoro is settled, so they don't log or save it half-way", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  // The save is refused only after a sync came in.
+  const t = setup();
+  await t.start();
+  t.advance(12);
+  let refuse;
+  const setSetting = t.app.setSetting;
+  t.app.setSetting = () => new Promise((resolve, reject) => { refuse = reject; });
+  const finishing = t.embed("finish");
+  await t.flush();
+  t.app.setSetting = setSetting;
+  const syncing = t.embed("state");
+  await t.flush();
+  refuse(new Error("quota"));
+  const [finished, synced] = await Promise.all([finishing, syncing]);
+  assert.deepEqual([finished.phase, synced.phase, JSON.parse(t.app.settings.pomoState).phase], ["work", "work", "work"]);
+  assert.equal(t.logLines().length, 0);
+  assert.equal(t.tasks["task-1"].completedAt, undefined);
+
+  // Checking the task off is slow, and a sync comes in meanwhile: the line still gets its ✅.
+  let checkOff;
+  const updateTask = t.app.updateTask;
+  t.app.updateTask = (...args) => new Promise(resolve => { checkOff = () => resolve(updateTask(...args)); });
+  const finishingAgain = t.embed("finish");
+  await t.flush();
+  const syncingAgain = t.embed("state");
+  await t.flush();
+  checkOff();
+  await Promise.all([finishingAgain, syncingAgain]);
+  assert.deepEqual(t.logLines(), ["- 09:12 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 12m ✅"]);
+});
+
 test("a settled pomodoro's log line is saved with it, so a reloaded plugin still writes it", async ctx => {
   ctx.mock.method(console, "error", () => {});
   const t = setup();

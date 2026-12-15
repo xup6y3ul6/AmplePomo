@@ -58,7 +58,7 @@
       },
       run: async function(app) {
         await this._reconcile(app);
-        await this._unripe(app);
+        await this._alone(this._unripe(app));
       },
     },
     "Stop": {
@@ -91,7 +91,7 @@
       again: () => this._again(app, false),
       pack: () => this._pack(app),
       finish: () => this._finish(app),
-      unripe: () => this._unripe(app),
+      unripe: () => this._alone(this._unripe(app)),
       extend: () => this._extend(app),
       pause: () => this._pause(app),
       resume: () => this._resume(app),
@@ -219,11 +219,19 @@
       return true;
     } catch (error) {
       if (!previous) throw error;
-      if (this._state === saving) this._state = previous;
+      const restored = this._state === saving;
+      if (restored) this._state = previous;
       console.error("AmplePomo: couldn't save", error);
-      this._notify(app, `🍅 Couldn't save the timer (${error.message}), so nothing changed. Please try again.`);
+      this._notify(app, `🍅 Couldn't save the timer (${error.message})${restored ? ", so nothing changed. Please try again." : "."}`);
       return false;
     }
+  },
+
+  // Settling a pomodoro (saving it, checking the task off) runs alone: every entry point waits
+  // for it in _reconcile, so nothing reads, logs or saves a half-settled state meanwhile.
+  _alone(settling) {
+    this._settling = settling.catch(() => {});
+    return settling;
   },
 
   // Once a day, forget the pomodoro counts of tasks that were checked off,
@@ -264,6 +272,7 @@
   // Applies time-driven transitions. Idempotent; every entry point calls it first, so the
   // actions below (_again, _pack, _finish, _unripe, _extend, _pause, _resume, _stop) don't.
   async _reconcile(app) {
+    await this._settling;
     this._load(app);
     await this._pruneCounts(app);
     await this._writeLogs(app);
@@ -299,7 +308,7 @@
       const entry = this._logEntry(s, timeUp, this.constants.UNRIPE, " unconfirmed");
       this._goIdle();
       this._set({ unripeToday: (s.unripeToday || 0) + (sameDay ? 1 : 0), pendingLogs: this._pendingWith(entry) });
-      await this._persist(app);
+      await this._alone(this._persist(app));
       this._notify(app, `${this.constants.UNRIPE} The pomodoro that ended at ${this._clock(timeUp)} wasn't confirmed within ` +
         `${Math.round(cfg.packMs / 60000)} minutes, so it was logged as unripe and doesn't count.`);
       await this._writeLogs(app, true);
@@ -376,13 +385,13 @@
 
   // "Pomodoro done ✓": the pomodoro counts, the task carries on.
   async _pack(app) {
-    if (this._state.phase === "pack") await this._complete(app, false);
+    if (this._state.phase === "pack") await this._alone(this._complete(app, false));
   },
 
   // "Task done ✓": the pomodoro counts (even if cut short) and the task gets checked off.
   async _finish(app) {
     const phase = this._state.phase;
-    if (phase === "work" || phase === "pack") await this._complete(app, true);
+    if (phase === "work" || phase === "pack") await this._alone(this._complete(app, true));
   },
 
   // Callers check the phase right before calling; the state change below runs
