@@ -738,6 +738,9 @@ test("counts in settings are at least 1, and bad values fall back to the default
   assert.equal(cfg.longEvery, 1);
   assert.equal(cfg.splitEvery, 6);
   assert.equal(cfg.workMinutes, 25);
+  for (const value of ["Infinity", "1e309", "25abc", "2000"]) {
+    assert.equal(t.plugin._config({ settings: { "Work minutes": value } }).workMinutes, 25, value);
+  }
 });
 
 test("an unfocused pomodoro is logged as unripe but doesn't count, and there's no break", async () => {

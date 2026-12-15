@@ -112,8 +112,9 @@
     // `names` lists the current setting name first, then older names it replaced.
     const read = (names, fallback) => {
       for (const name of [].concat(names)) {
-        const value = parseFloat(app.settings && app.settings[name]);
-        if (value > 0) return value;
+        // Number(), unlike parseFloat, rejects "25abc"; the cap (a day) also rules out Infinity.
+        const value = Number(app.settings && app.settings[name]);
+        if (value > 0 && value <= 1440) return value;
       }
       return fallback;
     };
