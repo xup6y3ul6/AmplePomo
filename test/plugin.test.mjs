@@ -765,25 +765,18 @@ test("state survives a plugin reload", async () => {
   assert.equal(state.task.text, "Write report");
 });
 
-test("a saved state that isn't valid is ignored with a warning, and the timer starts idle", async ctx => {
+test("a saved state that isn't valid, or misses what its phase needs, is ignored with a warning, and the timer starts idle", async ctx => {
   const warn = ctx.mock.method(console, "error", () => {});
-  for (const bad of ["{", "[]", '{"phase":"work","counts":null}', '{"phase":"nap","counts":{}}', '{"phase":"work","counts":{},"endsAt":null}']) {
-    const t = setup({ settings: { pomoState: bad } });
-    const view = await t.embed("state");
-    assert.equal(view.phase, "idle", bad);
+  const work = { phase: "work", pomoId: "p", pomoStart: T0, phaseStart: T0, endsAt: T0 + 25 * MINUTE, counts: {}, updatedAt: T0 };
+  const bad = ["{", "[]", '{"phase":"nap","counts":{}}', ...[{ counts: null }, { endsAt: null }, { pomoStart: null }, { pomoId: null },
+    { phaseStart: null }, { counts: { "task-1": "2" } }, { counts: [] }, { counts: { "task-1": -1 } }, { doneToday: 1.5 }]
+    .map(change => JSON.stringify({ ...work, ...change }))];
+  for (const pomoState of bad) {
+    const view = await setup({ settings: { pomoState } }).embed("state");
+    assert.equal(view.phase, "idle", pomoState);
     assert.equal(view.doneToday, 0);
   }
-  assert.equal(warn.mock.callCount(), 5);
-});
-
-test("a saved state missing what its phase needs, or with odd counts, is ignored", async ctx => {
-  ctx.mock.method(console, "error", () => {});
-  const work = { phase: "work", pomoId: "p", pomoStart: T0, phaseStart: T0, endsAt: T0 + 25 * MINUTE, counts: {}, updatedAt: T0 };
-  for (const bad of [{ pomoStart: null }, { pomoId: null }, { phaseStart: null }, { counts: { "task-1": "2" } }, { counts: [] },
-    { counts: { "task-1": -1 } }, { doneToday: 1.5 }]) {
-    const t = setup({ settings: { pomoState: JSON.stringify({ ...work, ...bad }) } });
-    assert.equal((await t.embed("state")).phase, "idle", JSON.stringify(bad));
-  }
+  assert.equal(warn.mock.callCount(), bad.length);
 });
 
 test("a broken pending log line is dropped on its own", async ctx => {
@@ -1307,30 +1300,22 @@ test("a time's-up alert still works for its own pomodoro after a while", async (
   assert.ok(t.tasks["task-1"].completedAt);
 });
 
-test("a sidebar command meant for an earlier pomodoro is ignored", async () => {
-  const t = setup();
-  t.addTask({ uuid: "task-2", content: "Other task" });
-  await t.start();
-  const old = await t.embed("state");
-  await t.embed("stop", old.token); // discarded, e.g. on another device
-  const current = await t.embed("start", "task-2");
-
-  const view = await t.embed("finish", old.token); // from a sidebar still showing the old pomodoro
-  assert.equal(view.phase, "work");
-  assert.equal(view.token, current.token);
-  assert.equal(t.tasks["task-2"].completedAt, undefined);
-  assert.equal(t.logLines().length, 0);
-
-  assert.equal((await t.embed("finish", current.token)).phase, "break");
-  assert.equal((await t.embed("stop")).phase, "idle");
-});
-
 test("commands without the pomodoro they're meant for, or meant for an earlier one, are ignored in every phase", async () => {
   const t = setup();
   t.addTask({ uuid: "task-2", content: "Other task" });
   await t.start();
-  assert.equal((await t.plugin.onEmbedCall(t.app, "finish")).phase, "work"); // from an old sidebar
+  const old = await t.embed("state");
+  assert.equal((await t.plugin.onEmbedCall(t.app, "finish")).phase, "work"); // from an old sidebar, without a token
+  await t.embed("stop"); // discarded, e.g. on another device
+  const current = await t.embed("start", "task-2");
+  const view = await t.embed("finish", old.token); // from a sidebar still showing the old pomodoro
+  assert.equal(view.token, current.token);
+  assert.equal(view.phase, "work");
   assert.equal(t.tasks["task-1"].completedAt, undefined);
+  assert.equal(t.tasks["task-2"].completedAt, undefined);
+  assert.equal(t.logLines().length, 0);
+  await t.embed("stop");
+  await t.start();
 
   t.advance(25);
   await t.embed("state");
@@ -1345,9 +1330,9 @@ test("commands without the pomodoro they're meant for, or meant for an earlier o
   const taskOneIdle = await t.embed("state");
   await t.embed("start", "task-2");
   await t.embed("unripe"); // now idle with task-2
-  const view = await t.embed("again", taskOneIdle.token);
-  assert.equal(view.phase, "idle");
-  assert.equal(view.taskText, "Other task");
+  const idle = await t.embed("again", taskOneIdle.token);
+  assert.equal(idle.phase, "idle");
+  assert.equal(idle.taskText, "Other task");
 });
 
 test("the pomodoro's own pause or stop doesn't act on its break, but the break's buttons do", async () => {
