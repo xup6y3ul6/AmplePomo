@@ -472,6 +472,14 @@ test("discarding work drops the pomodoro without logging", async () => {
   assert.equal(t.alerts.length, 0);
 });
 
+test("unknown commands and stopping while idle change nothing", async () => {
+  const t = setup();
+  await t.embed("state");
+  for (const action of ["__proto__", "constructor", "toString"]) assert.equal((await t.embed(action)).phase, "idle");
+  await t.embed("stop");
+  assert.equal(t.app.settings.pomoState, undefined); // nothing was saved
+});
+
 test("settings override durations", async () => {
   const t = setup({ settings: { "Work minutes": "1", "Short break minutes": "2", "Pack window minutes": "1" } });
   await t.start();
