@@ -104,17 +104,18 @@ In today's Daily Jot:
 
 ```markdown
 ## Pomodoro Log
-- 09:25 🍅 Write report ([note](https://www.amplenote.com/notes/...)) 25m
-- 10:02 🍅 Write report ([note](https://www.amplenote.com/notes/...)) 30m
-- 10:50 🍅 Write report ([note](https://www.amplenote.com/notes/...)) 12m ✅
-- 11:30 🫑 Review PR ([note](https://www.amplenote.com/notes/...)) 25m unfocused
-- 14:25 🫑 Review PR ([note](https://www.amplenote.com/notes/...)) 25m unconfirmed
+- 09:25 🍅 Write report ([note](https://www.amplenote.com/notes/...)) 25m · mi9x4k-3fa1zq
+- 10:02 🍅 Write report ([note](https://www.amplenote.com/notes/...)) 30m · mi9z8c-k20pwd
+- 10:50 🍅 Write report ([note](https://www.amplenote.com/notes/...)) 12m ✅ · mia2bq-7xv0nn
+- 11:30 🫑 Review PR ([note](https://www.amplenote.com/notes/...)) 25m unfocused · mia4a6-e81hcs
+- 14:25 🫑 Review PR ([note](https://www.amplenote.com/notes/...)) 25m unconfirmed · miaaz2-0qd3ut
 ```
 
 - Minutes are the time actually worked, including "+5 min" extensions and excluding pauses.
 - ✅ means the task was finished with that pomodoro.
 - 🫑 … unfocused is an unripe pomodoro, marked "Not focused". It doesn't count.
 - 🫑 … unconfirmed is a pomodoro that wasn't confirmed within the confirmation window. It doesn't count either.
+- The code at the end identifies the pomodoro, so the same pomodoro is never logged twice. If a line can't be written (for example, the Daily Jot can't be reached), you're told, and AmplePomo writes it the next time it runs.
 - New lines go at the end of an existing `Pomodoro Log` section; if there isn't one, the section is added at the end of the note.
 
 ## Settings

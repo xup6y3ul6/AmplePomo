@@ -91,9 +91,11 @@ function setup({ settings = {}, taskContent = "Write report", jot = "# Today\n" 
   const embed = (action, arg) => plugin.onEmbedCall(app, action, arg);
   const advance = minutes => { clock.now += minutes * MINUTE; };
   const flush = () => new Promise(resolve => setImmediate(resolve));
-  const logLines = () => jotNote.content.split("\n").filter(line => line.startsWith("- "));
+  // The Daily Jot without the pomodoro ids that end each log line.
+  const jotText = () => jotNote.content.replace(/ · [\w-]+$/gm, "");
+  const logLines = () => jotText().split("\n").filter(line => line.startsWith("- "));
 
-  return { plugin, app, clock, task, tasks, addTask, alerts, prompts, sidebar, jotNote, start, embed, advance, flush, logLines };
+  return { plugin, app, clock, task, tasks, addTask, alerts, prompts, sidebar, jotNote, jotText, start, embed, advance, flush, logLines };
 }
 
 test("work → pack → done logs to the Daily Jot, marks the task and starts a short break", async () => {
@@ -295,7 +297,7 @@ test("appends below an existing Pomodoro Log section, keeping later sections", a
   await t.embed("state");
   await t.embed("pack");
   assert.equal(
-    t.jotNote.content,
+    t.jotText(),
     "# Today\n## Pomodoro Log\n- 08:00 🍅 Earlier 25m\n" +
       "- 09:25 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m\n## Notes\nhello",
   );
@@ -312,7 +314,7 @@ test("the log section ends at any heading or horizontal rule, but not at a # ins
     t.advance(25);
     await t.embed("state");
     await t.embed("pack");
-    assert.equal(t.jotNote.content,
+    assert.equal(t.jotText(),
       `# Today\n## **Pomodoro Log**\n${before}\n- 09:25 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m\n${after}`);
   }
 });
@@ -325,7 +327,53 @@ test("if Amplenote can't find the log section, a new one is added instead of los
   t.advance(25);
   await t.embed("state");
   await t.embed("pack");
-  assert.match(t.jotNote.content, /- 08:00 a\n## Pomodoro Log\n- 09:25 🍅 Write report .* 25m\n$/);
+  assert.match(t.jotText(), /- 08:00 a\n## Pomodoro Log\n- 09:25 🍅 Write report .* 25m\n$/);
+});
+
+test("a log line that couldn't be written is kept and written on a later reconcile, once", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  const dailyJot = t.app.notes.dailyJot;
+  t.app.notes.dailyJot = async () => { throw new Error("offline"); };
+  await t.start();
+  t.advance(25);
+  await t.embed("state");
+  await t.embed("pack");
+  await t.flush();
+  assert.equal(t.logLines().length, 0);
+  assert.match(t.alerts.at(-1).message, /couldn't write to the Daily Jot \(offline\)\. AmplePomo will try again/);
+  assert.equal(JSON.parse(t.app.settings.pomoState).pendingLogs.length, 1);
+
+  await t.embed("state"); // still offline: kept, and no new alert
+  assert.equal(t.plugin._state.pendingLogs.length, 1);
+  const alerts = t.alerts.length;
+
+  t.app.notes.dailyJot = dailyJot;
+  t.advance(1);
+  await Promise.all([t.embed("state"), t.embed("state")]);
+  await t.embed("state");
+  assert.deepEqual(t.logLines(), ["- 09:25 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m"]);
+  assert.deepEqual(JSON.parse(t.app.settings.pomoState).pendingLogs, []);
+  assert.equal(t.alerts.length, alerts);
+});
+
+test("a retried log line that did get written the first time isn't written again", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup({ jot: "## Pomodoro Log\n- 08:00 a" });
+  const dailyJot = t.app.notes.dailyJot;
+  t.app.notes.dailyJot = async timestamp => {
+    const jot = await dailyJot(timestamp);
+    return { ...jot, async replaceContent(...args) { await jot.replaceContent(...args); throw new Error("timeout"); } };
+  };
+  await t.start();
+  t.advance(25);
+  await t.embed("state");
+  await t.embed("pack");
+  assert.equal(t.plugin._state.pendingLogs.length, 1);
+  t.app.notes.dailyJot = dailyJot;
+  await t.embed("state");
+  assert.equal(t.logLines().length, 2);
+  assert.equal(t.plugin._state.pendingLogs.length, 0);
 });
 
 test("a deleted task doesn't break logging", async () => {
@@ -747,7 +795,7 @@ test("logs to today's Daily Jot even when it doesn't exist yet", async () => {
   await t.embed("state");
   await t.embed("pack");
   assert.equal(t.jotNote.exists, true);
-  assert.equal(t.jotNote.content, "## Pomodoro Log\n- 09:25 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m\n");
+  assert.equal(t.jotText(), "## Pomodoro Log\n- 09:25 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m\n");
   assert.equal(t.alerts.filter(alert => /couldn't write/.test(alert.message)).length, 0);
 
   // The next pomodoro goes into the section that was just created.

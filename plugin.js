@@ -141,6 +141,7 @@
       unripeToday: 0,        // pomodoros marked "not focused" today; they don't count toward anything
       day: null,
       updatedAt: 0,          // when this state was last saved; the newest save wins across devices
+      pendingLogs: [],       // { id, at, line }: Daily Jot lines that couldn't be written yet
     };
   },
 
@@ -220,6 +221,7 @@
   async _reconcile(app) {
     this._load(app);
     await this._pruneCounts(app);
+    await this._retryLogs(app);
     const s = this._state;
     const now = this._now();
     if (s.phase === "idle" || s.pausedRemaining != null || now < s.endsAt) return s;
@@ -259,7 +261,7 @@
       await this._persist(app);
       this._notify(app, `${this.constants.UNRIPE} The pomodoro that ended at ${this._clock(timeUp)} wasn't confirmed within ` +
         `${Math.round(cfg.packMs / 60000)} minutes, so it was logged as unripe and doesn't count.`);
-      await this._logToDailyJot(app, s.task, minutes, timeUp, { marker: this.constants.UNRIPE, suffix: " unconfirmed" });
+      await this._logToDailyJot(app, s.task, minutes, timeUp, { marker: this.constants.UNRIPE, suffix: " unconfirmed", id: s.pomoId });
     } else if (s.phase === "break") {
       this._goIdle();
       await this._persist(app);
@@ -359,6 +361,7 @@
     await this._logToDailyJot(app, s.task, minutes, now, {
       marker: this.constants.TOMATO,
       suffix: checkedOff ? " ✅" : "",
+      id: s.pomoId,
     });
     if (!taskDone) this._splitHint(app, cfg, count);
   },
@@ -386,7 +389,7 @@
     this._goIdle();
     this._set({ unripeToday: (s.unripeToday || 0) + 1 });
     await this._persist(app);
-    await this._logToDailyJot(app, s.task, minutes, now, { marker: this.constants.UNRIPE, suffix: " unfocused" });
+    await this._logToDailyJot(app, s.task, minutes, now, { marker: this.constants.UNRIPE, suffix: " unfocused", id: s.pomoId });
   },
 
   // Minutes worked on the current pomodoro, excluding pauses (at least 1).
@@ -435,28 +438,55 @@
   // Logging
   // ===========================================================================
 
-  async _logToDailyJot(app, task, minutes, now, { marker, suffix }) {
+  // The line ends with the pomodoro's id, so it's never written twice (by a retry, or by
+  // another device settling the same pomodoro). A line that can't be written is kept in
+  // the state and retried on the next _reconcile.
+  async _logToDailyJot(app, task, minutes, now, { marker, suffix, id }) {
+    const taskPart = task
+      ? ` ${task.text}${task.noteUUID ? ` ([note](https://www.amplenote.com/notes/${task.noteUUID}))` : ""}`
+      : "";
+    const entry = { id, at: now, line: `- ${this._clock(now)} ${marker}${taskPart} ${minutes}m${suffix} · ${id}` };
     try {
-      // Today's Daily Jot may not exist yet (nobody has opened it today). The note
-      // interface still works then, and creates the note on the first write, so
-      // go through it rather than through jot.uuid, which a future note doesn't have.
-      const jot = await app.notes.dailyJot(Math.floor(now / 1000));
-      if (!jot) throw new Error("Daily Jot not found");
-
-      const taskPart = task
-        ? ` ${task.text}${task.noteUUID ? ` ([note](https://www.amplenote.com/notes/${task.noteUUID}))` : ""}`
-        : "";
-      const line = `- ${this._clock(now)} ${marker}${taskPart} ${minutes}m${suffix}`;
-
-      const body = this._sectionBody(await jot.content(), this.constants.LOG_HEADING);
-      const merged = body && body.trim() ? `${body.trimEnd()}\n${line}` : line;
-      // replaceContent returns false when Amplenote doesn't find the section: add one rather than lose the line.
-      if (body == null || (await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } })) === false) {
-        await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
-      }
+      await this._writeLog(app, entry);
     } catch (error) {
       console.error("AmplePomo: failed to log to Daily Jot", error);
-      this._notify(app, `🍅 Done, but couldn't write to the Daily Jot: ${error.message}`);
+      this._notify(app, `🍅 Done, but couldn't write to the Daily Jot (${error.message}). AmplePomo will try again later.`);
+      this._set({ pendingLogs: this._state.pendingLogs.concat(entry) });
+      await this._persist(app);
+    }
+  },
+
+  async _writeLog(app, { id, at, line }) {
+    // The Daily Jot may not exist yet (nobody has opened it that day). The note
+    // interface still works then, and creates the note on the first write, so
+    // go through it rather than through jot.uuid, which a future note doesn't have.
+    const jot = await app.notes.dailyJot(Math.floor(at / 1000));
+    if (!jot) throw new Error("Daily Jot not found");
+    const content = await jot.content();
+    if (content.includes(id)) return;
+
+    const body = this._sectionBody(content, this.constants.LOG_HEADING);
+    const merged = body && body.trim() ? `${body.trimEnd()}\n${line}` : line;
+    // replaceContent returns false when Amplenote doesn't find the section: add one rather than lose the line.
+    if (body == null || (await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } })) === false) {
+      await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
+    }
+  },
+
+  // Retries the log lines that couldn't be written before, quietly (the user was told then).
+  async _retryLogs(app) {
+    if (this._retrying || !this._state.pendingLogs.length) return;
+    this._retrying = true;
+    try {
+      for (const entry of this._state.pendingLogs) {
+        await this._writeLog(app, entry);
+        this._set({ pendingLogs: this._state.pendingLogs.filter(pending => pending.id !== entry.id) });
+        await this._persist(app);
+      }
+    } catch (error) {
+      // Still failing: try again next time.
+    } finally {
+      this._retrying = false;
     }
   },
 
