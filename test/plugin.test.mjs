@@ -87,8 +87,8 @@ function setup({ settings = {}, taskContent = "Write report", jot = "# Today\n" 
   };
 
   const start = () => plugin.taskOption["🍅 Start Pomodoro"].call(plugin, app, { ...task });
-  // Like the sidebar, commands carry the current pomoId unless the test gives another argument.
-  const embed = (action, arg) => plugin.onEmbedCall(app, action, arg !== undefined ? arg : plugin._state && plugin._state.pomoId);
+  // Like the sidebar, commands carry the current token unless the test gives another argument.
+  const embed = (action, arg) => plugin.onEmbedCall(app, action, arg !== undefined ? arg : plugin._state && plugin._token(plugin._state));
   const advance = minutes => { clock.now += minutes * MINUTE; };
   const flush = () => new Promise(resolve => setImmediate(resolve));
   // The Daily Jot without the pomodoro ids that end each log line.
@@ -1076,7 +1076,7 @@ test("a change saved on another device is picked up", async () => {
   assert.equal(seen.taskText, "Write report");
 
   // Discarding on the other device shows up here too, instead of being overwritten.
-  await other.onEmbedCall(t.app, "stop", seen.pomoId);
+  await other.onEmbedCall(t.app, "stop", seen.token);
   t.advance(1);
   assert.equal((await t.embed("state")).phase, "idle");
 });
@@ -1312,16 +1312,16 @@ test("a sidebar command meant for an earlier pomodoro is ignored", async () => {
   t.addTask({ uuid: "task-2", content: "Other task" });
   await t.start();
   const old = await t.embed("state");
-  await t.embed("stop", old.pomoId); // discarded, e.g. on another device
+  await t.embed("stop", old.token); // discarded, e.g. on another device
   const current = await t.embed("start", "task-2");
 
-  const view = await t.embed("finish", old.pomoId); // from a sidebar still showing the old pomodoro
+  const view = await t.embed("finish", old.token); // from a sidebar still showing the old pomodoro
   assert.equal(view.phase, "work");
-  assert.equal(view.pomoId, current.pomoId);
+  assert.equal(view.token, current.token);
   assert.equal(t.tasks["task-2"].completedAt, undefined);
   assert.equal(t.logLines().length, 0);
 
-  assert.equal((await t.embed("finish", current.pomoId)).phase, "break");
+  assert.equal((await t.embed("finish", current.token)).phase, "break");
   assert.equal((await t.embed("stop")).phase, "idle");
 });
 
@@ -1339,15 +1339,25 @@ test("commands without the pomodoro they're meant for, or meant for an earlier o
   t.advance(25);
   await t.embed("state");
   await t.embed("pack"); // a second break
-  assert.equal((await t.embed("stop", firstBreak.pomoId)).phase, "break");
+  assert.equal((await t.embed("stop", firstBreak.token)).phase, "break");
 
   await t.embed("stop");
   const taskOneIdle = await t.embed("state");
   await t.embed("start", "task-2");
   await t.embed("unripe"); // now idle with task-2
-  const view = await t.embed("again", taskOneIdle.pomoId);
+  const view = await t.embed("again", taskOneIdle.token);
   assert.equal(view.phase, "idle");
   assert.equal(view.taskText, "Other task");
+});
+
+test("the pomodoro's own pause or stop doesn't act on its break, but the break's buttons do", async () => {
+  const t = setup();
+  await t.start();
+  const work = await t.embed("state");
+  await t.embed("finish");
+  assert.equal((await t.embed("pause", work.token)).pausedRemaining, null);
+  assert.equal((await t.embed("stop", work.token)).phase, "break");
+  assert.equal((await t.embed("stop")).phase, "idle");
 });
 
 test("continuing a task doesn't overwrite a pomodoro started elsewhere while the task was looked up", async () => {
@@ -1360,7 +1370,7 @@ test("continuing a task doesn't overwrite a pomodoro started elsewhere while the
     return getTask(uuid);
   };
   const view = await t.embed("again");
-  assert.equal(view.pomoId, "NEW");
+  assert.equal(view.token, "NEW");
   assert.equal(JSON.parse(t.app.settings.pomoState).pomoId, "NEW");
 });
 

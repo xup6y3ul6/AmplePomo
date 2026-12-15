@@ -97,10 +97,10 @@
       resume: () => this._resume(app),
       stop: () => this._stop(app),
     };
-    // Commands carry the pomoId the sidebar was showing. One without it, or meant for another
-    // pomodoro (the timer moved on, e.g. on another device), is ignored and the sidebar gets the
-    // current view. "start" names its task instead, and asks before replacing a running pomodoro.
-    const stale = action !== "start" && arg !== this._state.pomoId;
+    // Commands carry the token of the view the sidebar was showing. One without it, or meant for
+    // another pomodoro or phase (the timer moved on, e.g. on another device), is ignored and the
+    // sidebar gets the current view. "start" names its task instead, and asks before replacing one.
+    const stale = action !== "start" && arg !== this._token(this._state);
     if (Object.hasOwn(handlers, action) && !stale) await handlers[action]();
     return this._view(app, this._state);
   },
@@ -705,9 +705,15 @@
     return new Date(ms).toTimeString().slice(0, 5);
   },
 
+  // The latest pomodoro's id, marked during its break, so the pomodoro's own pause or stop can't act
+  // on the break. (Saves from before ids were kept after a pomodoro have none: updatedAt stands in.)
+  _token(s) {
+    return `${s.phase === "break" ? "break:" : ""}${s.pomoId || s.updatedAt}`;
+  },
+
   _view(app, s) {
     return {
-      pomoId: s.pomoId,
+      token: this._token(s),
       phase: s.phase,
       phaseStart: s.phaseStart,
       endsAt: s.endsAt,
@@ -973,7 +979,7 @@
   function call(action, arg) {
     lastSync = Date.now();
     // Commands carry the pomodoro they're meant for (see onEmbedCall).
-    return window.callAmplenotePlugin(action, arg || state.pomoId).then(apply).catch(function(e) { console.error(e); });
+    return window.callAmplenotePlugin(action, arg || state.token).then(apply).catch(function(e) { console.error(e); });
   }
 
   function sync() {
