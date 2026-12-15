@@ -521,17 +521,18 @@
     // Already there (written before, maybe by another device), even if its text was edited since.
     if (content.split("\n").some(other => other.trimEnd().endsWith(` · ${id}`))) return;
 
-    const bodies = this._sectionBodies(content, this.constants.LOG_HEADING);
-    if (bodies.length) {
-      // Only replace a section when both this parser and Amplenote see exactly one; never guess which.
-      const sections = (await jot.sections()).filter(section => section.heading && section.heading.text === this.constants.LOG_HEADING);
-      if (bodies.length > 1 || sections.length !== 1) {
+    // Only touch the log section if this parser and Amplenote agree where it is (or that there's
+    // none), and that there's only one; never guess.
+    const { position, duplicate, body } = this._findSection(content, this.constants.LOG_HEADING);
+    if (content.trim()) {
+      const headings = (await jot.sections()).filter(section => section.heading).map(section => section.heading.text);
+      if (duplicate || headings.indexOf(this.constants.LOG_HEADING) !== position || headings.lastIndexOf(this.constants.LOG_HEADING) !== position) {
         throw new Error(`couldn't tell which "${this.constants.LOG_HEADING}" section to add to; merge them, or make the heading plain text`);
       }
-      const merged = bodies[0].trim() ? `${bodies[0].trimEnd()}\n${line}` : line;
-      // replaceContent returns false when Amplenote doesn't find the section: add one rather than lose the line.
-      if ((await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } })) !== false) return;
     }
+    // replaceContent returns false when Amplenote doesn't find the section: add one rather than lose the line.
+    const merged = body && body.trim() ? `${body.trimEnd()}\n${line}` : line;
+    if (body != null && (await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } })) !== false) return;
     await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
   },
 
@@ -577,13 +578,12 @@
     }
   },
 
-  // Returns the markdown of each section whose heading reads `heading`. As in Amplenote, a
-  // section ends at the next heading of any level or at a horizontal rule; lines in a fenced
-  // code block (closed only by a matching fence) are neither; heading text is compared as plain
-  // text, without links or paired formatting.
-  _sectionBodies(markdown, heading) {
-    const bodies = [];
-    let fence = null, body = null;
+  // Finds the section whose heading reads `heading` (as plain text, without links or paired formatting):
+  // its body, its heading's position among all headings (-1 if there's none), and whether another
+  // heading reads the same. As in Amplenote, a section ends at the next heading of any level or at a
+  // horizontal rule, and lines in a fenced code block (closed only by a matching fence) are neither.
+  _findSection(markdown, heading) {
+    let fence = null, headings = 0, position = -1, duplicate = false, body = null, lines = null;
     for (const line of (markdown || "").split("\n")) {
       const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
       const code = fence || marker;
@@ -591,15 +591,17 @@
       else if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
       const match = !code && line.match(/^#{1,6}\s+(.*?)\s*$/);
       if (match || (!code && /^ {0,3}([-*_])( *\1){2,} *$/.test(line))) {
-        if (body) bodies.push(body.join("\n"));
-        const text = match && match[1].replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|\*|_|`)(.+?)\1/g, "$2");
-        body = text === heading ? [] : null;
-      } else if (body) {
-        body.push(line);
+        lines = null;
+        if (match && match[1].replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|\*|_|`)(.+?)\1/g, "$2") === heading) {
+          if (position >= 0) duplicate = true;
+          else [position, lines] = [headings, body = []];
+        }
+        if (match) headings++;
+      } else if (lines) {
+        lines.push(line);
       }
     }
-    if (body) bodies.push(body.join("\n"));
-    return bodies;
+    return { position, duplicate, body: body && body.join("\n") };
   },
 
   // Checks the task off in Amplenote. The task text itself is left alone.

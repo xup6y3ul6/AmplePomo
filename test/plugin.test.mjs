@@ -437,8 +437,10 @@ test("the log section is found like Amplenote finds it, and a section it can't p
   // Two log sections: nothing is written; the line is kept to be written later.
   const twice = await write("## [Pomodoro Log](https://example.org)\nfirst\n## Pomodoro Log\nsecond", ["Pomodoro Log", "Pomodoro Log"]);
   assert.deepEqual(twice, [["error", "couldn't tell which \"Pomodoro Log\" section to add to; merge them, or make the heading plain text"]]);
-  // This parser and Amplenote disagree: nothing is written either.
+  // This parser and Amplenote disagree, about how many there are or which heading it is: nothing is written either.
   assert.equal((await write("## Pomodoro Log\n- a", ["Pomodoro Log", "Pomodoro Log"]))[0][0], "error");
+  assert.equal((await write("## Pomodo_r_o Log\nWRONG\n## **_Pomodoro Log_**\nKEEP", ["Pomodo_r_o Log", "Pomodoro Log"]))[0][0], "error");
+  assert.equal((await write("# Today\n## **_Pomodoro Log_**\nKEEP", ["Today", "Pomodoro Log"]))[0][0], "error");
 });
 
 test("a log line that keeps failing doesn't hold up the others, and is retried at most once a minute", async ctx => {
