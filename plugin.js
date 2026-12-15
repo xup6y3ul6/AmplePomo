@@ -161,7 +161,10 @@
   _load(app) {
     const saved = this._saved(app);
     if (!this._state || (saved && (saved.updatedAt || 0) > (this._state.updatedAt || 0))) {
+      // The newer save wins, but keeps the log lines still pending here.
+      const local = this._state ? this._state.pendingLogs : [];
       this._state = Object.assign(this._idleState(), saved);
+      this._set({ pendingLogs: this._pendingWith(local) });
     }
     const today = new Date(this._now()).toDateString();
     if (this._state.day !== today) this._set({ day: today, doneToday: 0, unripeToday: 0 });
@@ -307,7 +310,7 @@
       const sameDay = new Date(timeUp).toDateString() === s.day;
       const entry = this._logEntry(s, timeUp, this.constants.UNRIPE, " unconfirmed");
       this._goIdle();
-      this._set({ unripeToday: (s.unripeToday || 0) + (sameDay ? 1 : 0), pendingLogs: this._pendingWith(entry) });
+      this._set({ unripeToday: (s.unripeToday || 0) + (sameDay ? 1 : 0), pendingLogs: this._pendingWith([entry]) });
       await this._alone(this._persist(app));
       this._notify(app, `${this.constants.UNRIPE} The pomodoro that ended at ${this._clock(timeUp)} wasn't confirmed within ` +
         `${Math.round(cfg.packMs / 60000)} minutes, so it was logged as unripe and doesn't count.`);
@@ -411,7 +414,7 @@
     }
     this._set({
       phase: "break", pomoStart: null, phaseStart: now, endsAt: now + breakMs, pausedRemaining: null,
-      task: taskDone ? null : s.task, counts, doneToday, pendingLogs: this._pendingWith(entry),
+      task: taskDone ? null : s.task, counts, doneToday, pendingLogs: this._pendingWith([entry]),
     });
     if (!(await this._persist(app, s))) return;
 
@@ -442,7 +445,7 @@
     const entry = this._logEntry(s, this._now(), this.constants.UNRIPE, " unfocused");
     // Settle before the first await, so the pomodoro can't be settled twice.
     this._goIdle();
-    this._set({ unripeToday: (s.unripeToday || 0) + 1, pendingLogs: this._pendingWith(entry) });
+    this._set({ unripeToday: (s.unripeToday || 0) + 1, pendingLogs: this._pendingWith([entry]) });
     if (await this._persist(app, s)) await this._writeLogs(app, true);
   },
 
@@ -532,10 +535,10 @@
     await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
   },
 
-  // The pending log lines with `entry` added. At most 20 are kept, so a Daily Jot that stays
+  // The pending log lines plus `entries`, by id. At most 20 are kept, so a Daily Jot that stays
   // unwritable can't make the saved state grow without end; the oldest goes first.
-  _pendingWith(entry) {
-    const pending = this._state.pendingLogs.concat(entry);
+  _pendingWith(entries) {
+    const pending = this._state.pendingLogs.concat(entries.filter(entry => !this._state.pendingLogs.some(other => other.id === entry.id)));
     if (pending.length > 20) console.warn("AmplePomo: too many unwritten log lines, dropping", pending.shift().line);
     return pending;
   },
@@ -546,9 +549,9 @@
   async _writeLogs(app, settling) {
     if (this._writing || (!settling && this._now() < (this._retryAt || 0)) || !this._state.pendingLogs.length) return;
     this._writing = true;
-    const local = this._state.pendingLogs, written = [];
+    const written = [];
     let failure = null;
-    for (const entry of local) {
+    for (const entry of this._state.pendingLogs) {
       try {
         await this._writeLog(app, entry);
         written.push(entry.id);
@@ -562,12 +565,11 @@
     if (failure && settling) {
       this._notify(app, `🍅 Couldn't write to the Daily Jot (${failure.message}). The line is kept, and AmplePomo will try again.`);
     }
-    if (written.length) {
-      // The state may have moved on meanwhile (here or on another device): start from the newest,
-      // keep every line still pending in it or here, and drop only the ones just written.
-      const latest = this._load(app).pendingLogs;
-      const pending = latest.concat(local.filter(entry => !latest.some(other => other.id === entry.id)));
-      this._set({ pendingLogs: pending.filter(entry => !written.includes(entry.id)) });
+    // Go on from the newest state, which may have been saved meanwhile (here or on another device),
+    // and save it only if lines were written.
+    const pending = this._load(app).pendingLogs.filter(entry => !written.includes(entry.id));
+    if (pending.length < this._state.pendingLogs.length) {
+      this._set({ pendingLogs: pending });
       await this._persist(app);
     }
   },

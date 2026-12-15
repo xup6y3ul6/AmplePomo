@@ -395,6 +395,13 @@ test("a retried log line that did get written the first time isn't written again
   assert.equal(t.plugin._state.pendingLogs.length, 0);
 });
 
+// Another device saves a newer state with a pomodoro "NEW" running.
+function saveNewerWork(t, changes = {}) {
+  const saved = JSON.parse(t.app.settings.pomoState);
+  t.app.settings.pomoState = JSON.stringify({ ...saved, phase: "work", pomoId: "NEW", pomoStart: T0, phaseStart: T0,
+    endsAt: T0 + 25 * MINUTE, pendingLogs: [], updatedAt: saved.updatedAt + 1000, ...changes });
+}
+
 // A Daily Jot whose sections are given as Amplenote would report them, so these tests don't
 // depend on a second markdown parser. Records what the plugin asks it to do.
 function jotFixture(content, headings) {
@@ -459,11 +466,32 @@ test("a log line that keeps failing doesn't hold up the others, and is retried a
   assert.equal(days.length, 3);
 });
 
+test("a newer save keeps the lines still pending here, even when none could be written, and old commands don't act on it", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const pending = [{ id: "p-1", at: T0, line: "- 09:00 🍅 a 25m" }, { id: "p-2", at: T0, line: "- 09:00 🍅 b 25m" }];
+  for (const when of ["before", "while writing"]) {
+    const t = setup();
+    await t.start();
+    t.plugin._set({ pendingLogs: pending });
+    await t.plugin._persist(t.app);
+    if (when === "before") saveNewerWork(t);
+    t.app.notes.dailyJot = async () => {
+      if (when === "while writing") saveNewerWork(t);
+      throw new Error("offline");
+    };
+    const view = await t.embed("stop"); // from a sidebar still showing the first pomodoro
+    assert.equal(view.phase, "work", when);
+    assert.equal(t.plugin._state.pomoId, "NEW");
+    assert.deepEqual(t.plugin._state.pendingLogs.map(entry => entry.id), ["p-1", "p-2"]);
+    assert.equal(JSON.parse(t.app.settings.pomoState).pomoId, "NEW");
+  }
+});
+
 test("at most 20 unwritten log lines are kept, dropping the oldest", async ctx => {
   const warn = ctx.mock.method(console, "warn", () => {});
   const t = setup();
   t.plugin._load(t.app);
-  for (let i = 0; i < 21; i++) t.plugin._set({ pendingLogs: t.plugin._pendingWith({ id: `p${i}`, at: T0, line: `- ${i}` }) });
+  for (let i = 0; i < 21; i++) t.plugin._set({ pendingLogs: t.plugin._pendingWith([{ id: `p${i}`, at: T0, line: `- ${i}` }]) });
   assert.equal(t.plugin._state.pendingLogs.length, 20);
   assert.equal(t.plugin._state.pendingLogs[0].id, "p1");
   assert.equal(warn.mock.callCount(), 1);
@@ -475,12 +503,9 @@ test("writing pending lines keeps a newer timer saved meanwhile, and the lines s
   t.plugin._load(t.app);
   t.plugin._set({ pendingLogs: [{ id: "p-1", at: T0, line: "- 09:00 🍅 Earlier 25m" }, { id: "p-2", at: T0, line: "- 09:00 🍅 Fails 25m" }] });
   await t.plugin._persist(t.app);
-  const saved = JSON.parse(t.app.settings.pomoState);
   const dailyJot = t.app.notes.dailyJot;
   t.app.notes.dailyJot = async timestamp => {
-    // Meanwhile, another device starts a pomodoro (and hasn't seen the pending lines).
-    t.app.settings.pomoState = JSON.stringify({ ...saved, phase: "work", pomoId: "NEW", pomoStart: T0, phaseStart: T0,
-      endsAt: T0 + 25 * MINUTE, pendingLogs: [], updatedAt: saved.updatedAt + 1000 });
+    saveNewerWork(t); // meanwhile, another device starts a pomodoro (and hasn't seen the pending lines)
     const jot = await dailyJot(timestamp);
     return { ...jot, async replaceContent() { throw new Error("busy"); }, async insertContent(markdown, options) {
       if (markdown.includes("Fails")) throw new Error("busy");
@@ -1299,9 +1324,7 @@ test("continuing a task doesn't overwrite a pomodoro started elsewhere while the
   await t.embed("unripe");
   const getTask = t.app.getTask;
   t.app.getTask = async uuid => {
-    const saved = JSON.parse(t.app.settings.pomoState);
-    t.app.settings.pomoState = JSON.stringify({ ...saved, phase: "work", pomoId: "NEW", pomoStart: T0, phaseStart: T0,
-      endsAt: T0 + 25 * MINUTE, updatedAt: saved.updatedAt + 1000 });
+    saveNewerWork(t);
     return getTask(uuid);
   };
   const view = await t.embed("again");
