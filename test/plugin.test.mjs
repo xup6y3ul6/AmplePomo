@@ -710,6 +710,24 @@ test("a change saved on another device is picked up", async () => {
   assert.equal((await t.embed("state")).phase, "idle");
 });
 
+test("a pomodoro settled on two devices before their settings synced is logged once", async () => {
+  const t = setup();
+  await t.start();
+  t.advance(25);
+  await t.embed("state");
+  // Another device that has seen the same pomodoro, but won't see this device's next save.
+  const otherApp = { ...t.app, settings: { ...t.app.settings } };
+  const other = new Function(`return (${source})`)();
+  other._now = () => t.clock.now;
+  await other.onEmbedCall(otherApp, "state");
+
+  t.advance(1);
+  await t.embed("pack");
+  t.advance(10);
+  assert.equal((await other.onEmbedCall(otherApp, "state")).phase, "idle"); // unconfirmed there
+  assert.deepEqual(t.logLines(), ["- 09:26 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m"]);
+});
+
 test("an older saved state doesn't override newer state in memory", async () => {
   const t = setup();
   await t.start();
