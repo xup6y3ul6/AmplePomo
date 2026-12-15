@@ -287,9 +287,8 @@
           { label: `Not focused ${this.constants.UNRIPE}`, value: "unripe" },
         ],
       }, async choice => {
-        await this._reconcile(app);
-        // onEmbedCall ignores the choice if this pomodoro is gone.
-        if (this._state.phase === "pack") await this.onEmbedCall(app, choice === -1 ? "pack" : choice, pomoId);
+        // Only while it's (still) time's up; onEmbedCall reconciles, and ignores the choice if this pomodoro is gone.
+        if (this._phaseNow(app) === "pack") await this.onEmbedCall(app, choice === -1 ? "pack" : choice, pomoId);
       });
     } else if (s.phase === "work" || s.phase === "pack") {
       // Not confirmed in time: log it as unripe, like "Not focused". This may only be
