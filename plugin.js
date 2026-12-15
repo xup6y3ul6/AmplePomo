@@ -1002,6 +1002,12 @@
     pip.video.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;";
     document.body.appendChild(pip.video);
     pip.video.play().catch(function() {});
+    // Closing the window stops the stream; the next click sets it up again.
+    pip.video.addEventListener("leavepictureinpicture", function() {
+      pip.video.srcObject.getTracks().forEach(function(track) { track.stop(); });
+      pip.video.remove();
+      pip = { canvas: null, video: null };
+    });
     return true;
   }
 
@@ -1063,7 +1069,6 @@
   }
 
   byId("bar").style.strokeDasharray = CIRCUMFERENCE;
-  setupPip(); // set up early so a click can open the window right away
   render();
   startTicker();
 </script>
