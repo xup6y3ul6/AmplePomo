@@ -380,14 +380,14 @@
   },
 
   // "Pomodoro done ✓": the pomodoro counts, the task carries on.
-  async _pack(app) {
-    if (this._state.phase === "pack") await this._alone(this._complete(app, false));
+  _pack(app) {
+    if (this._state.phase === "pack") return this._alone(this._complete(app, false));
   },
 
   // "Task done ✓": the pomodoro counts (even if cut short) and the task gets checked off.
-  async _finish(app) {
+  _finish(app) {
     const phase = this._state.phase;
-    if (phase === "work" || phase === "pack") await this._alone(this._complete(app, true));
+    if (phase === "work" || phase === "pack") return this._alone(this._complete(app, true));
   },
 
   // Callers check the phase right before calling; the state change below runs
