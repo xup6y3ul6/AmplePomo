@@ -991,7 +991,7 @@ test("a change saved on another device is picked up", async () => {
   assert.equal((await t.embed("state")).phase, "idle");
 });
 
-test("a pomodoro settled on two devices before their settings synced is logged once", async () => {
+test("a pomodoro settled one after the other on two devices, before their settings synced, is logged once", async () => {
   const t = setup();
   await t.start();
   t.advance(25);
@@ -1056,7 +1056,7 @@ test("counts in settings are at least 1, and bad values fall back to the default
   assert.equal(cfg.longEvery, 1);
   assert.equal(cfg.splitEvery, 6);
   assert.equal(cfg.workMinutes, 25);
-  for (const value of ["Infinity", "1e309", "25abc", "2000"]) {
+  for (const value of ["Infinity", "1e309", "37abc", "2000"]) {
     assert.equal(t.plugin._config({ settings: { "Work minutes": value } }).workMinutes, 25, value);
   }
 });
