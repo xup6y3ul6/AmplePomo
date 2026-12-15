@@ -151,7 +151,7 @@ AmplePomo runs entirely inside Amplenote and makes no network requests.
 
 The whole plugin is `plugin.js`: a single object literal with no build step, ready to paste into Amplenote.
 
-Run the tests (Node 18+):
+Run the tests (Node 18.13+):
 
 ```sh
 node --test
