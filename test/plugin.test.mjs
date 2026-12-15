@@ -492,17 +492,21 @@ test("a newer save keeps the lines still pending here, and saves them, even when
   }
 });
 
-test("at most the latest 20 unwritten log lines are kept, whether added here or merged from a newer save", async () => {
+test("at most the latest 20 unwritten log lines are kept, whether added here or merged from a newer save", async ctx => {
+  ctx.mock.method(console, "error", () => {});
   const t = setup();
   await t.start();
   t.plugin._set({ pendingLogs: [{ id: "here-1", at: T0, line: "- a" }, { id: "here-2", at: T0, line: "- b" }] });
   saveNewerWork(t, { pendingLogs: Array.from({ length: 20 }, (_, i) => ({ id: `saved-${i}`, at: at(9, 0, i - 20) * 1000, line: "- c" })) });
-  t.plugin._load(t.app);
+  assert.equal(t.plugin.appOption["Stop"].check.call(t.plugin, t.app), true);
   assert.equal(t.plugin._state.pendingLogs.length, 20);
   assert.deepEqual(t.plugin._state.pendingLogs.slice(-3).map(entry => entry.id), ["saved-19", "here-1", "here-2"]);
+  assert.equal(t.alerts.length, 0); // a menu check only looks; the user is told once the merge is saved
+  t.app.notes.dailyJot = async () => { throw new Error("offline"); };
+  await t.embed("state");
   assert.match(t.alerts.at(-1).message, /^🍅 2 unwritten Daily Jot line\(s\) from Tue Nov 03 2026 on were dropped/);
 
-  t.plugin._set({ pendingLogs: t.plugin._pendingWith(t.app, [{ id: "new", at: T0 + 1, line: "- d" }]) });
+  t.plugin._set({ pendingLogs: t.plugin._pendingWith([{ id: "new", at: T0 + 1, line: "- d" }]) });
   assert.equal(t.plugin._state.pendingLogs.length, 20);
   assert.equal(t.plugin._state.pendingLogs.at(-1).id, "new");
 });

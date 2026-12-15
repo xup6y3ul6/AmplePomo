@@ -163,9 +163,8 @@
       // The newer save wins, but keeps the log lines still pending here; if that changes them, they're saved again.
       const local = this._state ? this._state.pendingLogs : [];
       this._state = Object.assign(this._idleState(), saved);
-      const pending = this._pendingWith(app, local, written);
-      this._unsaved = pending.length !== this._state.pendingLogs.length || pending.some(entry => !this._state.pendingLogs.includes(entry));
-      this._set({ pendingLogs: pending });
+      const kept = this._state.pendingLogs, pending = this._set({ pendingLogs: this._pendingWith(local, written) }).pendingLogs;
+      this._unsaved = pending.length !== kept.length || pending.some(entry => !kept.includes(entry));
     }
     const today = new Date(this._now()).toDateString();
     if (this._state.day !== today) this._set({ day: today, doneToday: 0, unripeToday: 0 });
@@ -216,12 +215,14 @@
     const saving = this._set({ updatedAt: Math.max(this._now(), (this._state.updatedAt || 0) + 1) });
     try {
       await app.setSetting(this.constants.STATE_KEY, JSON.stringify(saving));
-      if (this._state === saving) this._unsaved = false;
+      const dropped = this._state === saving && this._dropped; // dropped lines are reported once that's saved
+      if (dropped) this._notify(app, `🍅 ${dropped.length} unwritten Daily Jot line(s) from ${new Date(dropped[0].at).toDateString()} on were dropped.`);
+      if (this._state === saving) this._unsaved = this._dropped = null;
       return true;
     } catch (error) {
       if (!previous) throw error;
       const restored = this._state === saving;
-      if (restored) this._state = previous;
+      if (restored) [this._state, this._dropped] = [previous, null];
       console.error("AmplePomo: couldn't save", error);
       this._notify(app, `🍅 Couldn't save the timer (${error.message})${restored ? ", so nothing changed. Please try again." : "."}`);
       return false;
@@ -302,7 +303,7 @@
       const sameDay = new Date(timeUp).toDateString() === s.day;
       const entry = this._logEntry(s, timeUp, this.constants.UNRIPE, " unconfirmed");
       this._goIdle();
-      this._set({ unripeToday: (s.unripeToday || 0) + (sameDay ? 1 : 0), pendingLogs: this._pendingWith(app, [entry]) });
+      this._set({ unripeToday: (s.unripeToday || 0) + (sameDay ? 1 : 0), pendingLogs: this._pendingWith([entry]) });
       await this._alone(this._persist(app));
       this._notify(app, `${this.constants.UNRIPE} The pomodoro that ended at ${this._clock(timeUp)} wasn't confirmed within ` +
         `${Math.round(cfg.packMs / 60000)} minutes, so it was logged as unripe and doesn't count.`);
@@ -406,7 +407,7 @@
     }
     this._set({
       phase: "break", pomoStart: null, phaseStart: now, endsAt: now + breakMs, pausedRemaining: null,
-      task: taskDone ? null : s.task, counts, doneToday, pendingLogs: this._pendingWith(app, [entry]),
+      task: taskDone ? null : s.task, counts, doneToday, pendingLogs: this._pendingWith([entry]),
     });
     if (!(await this._persist(app, s))) return;
 
@@ -437,7 +438,7 @@
     const entry = this._logEntry(s, this._now(), this.constants.UNRIPE, " unfocused");
     // Settle before the first await, so the pomodoro can't be settled twice.
     this._goIdle();
-    this._set({ unripeToday: (s.unripeToday || 0) + 1, pendingLogs: this._pendingWith(app, [entry]) });
+    this._set({ unripeToday: (s.unripeToday || 0) + 1, pendingLogs: this._pendingWith([entry]) });
     if (await this._persist(app, s)) await this._writeLogs(app, entry.id);
   },
 
@@ -520,12 +521,12 @@
     await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
   },
 
-  // The pending log lines plus `entries` (by id), minus those `written`, oldest first; only the latest 20 are kept.
-  _pendingWith(app, entries, written = []) {
+  // The pending log lines plus `entries` (by id), minus those `written`, oldest first; the latest 20 are kept.
+  _pendingWith(entries, written = []) {
     const pending = this._state.pendingLogs.concat(entries.filter(entry => !this._state.pendingLogs.some(other => other.id === entry.id)))
       .filter(entry => !written.includes(entry.id)).sort((a, b) => a.at - b.at);
     const dropped = pending.splice(0, pending.length - 20);
-    if (dropped.length) this._notify(app, `🍅 ${dropped.length} unwritten Daily Jot line(s) from ${new Date(dropped[0].at).toDateString()} on were dropped.`);
+    if (dropped.length) this._dropped = (this._dropped || []).concat(dropped);
     return pending;
   },
 
