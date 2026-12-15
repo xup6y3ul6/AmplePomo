@@ -1,13 +1,13 @@
 # AmplePomo
 
-A task-linked Pomodoro timer for Amplenote. Start a pomodoro from any task in one click. Finished pomodoros are logged to today's Daily Jot, and the task's text is never changed.
+A task-linked Pomodoro timer for Amplenote. Start a pomodoro from any task in one click. Finished pomodoros are logged to the Daily Jot for the day the pomodoro ended, and the task's text is never changed.
 
 - **Start from a task**: use any task's `!` menu, or pick one of today's scheduled tasks (from your task domains) in the sidebar.
 - **Confirm when time's up**: a chime plays and you press "Pomodoro done ✓" to count it, or "+5 min" to keep going. If you don't confirm within the confirmation window, the pomodoro is logged as unripe 🫑 (unconfirmed) and doesn't count.
 - **Finish early**: if the task is done before time is up, press "✓ Task done". The pomodoro counts with the minutes actually worked, and the task is checked off.
 - **Not focused 🫑**: if you didn't really focus, mark the pomodoro as unripe. It's logged with 🫑 so you can look back on it, but it doesn't count, and there's no break.
 - **Automatic breaks**: a 5-minute break starts after each pomodoro that counts (not after an unripe 🫑 one), and every 4th one gets a 15-minute long break. When the break ends, the timer waits for you.
-- **Log**: one line per pomodoro under `## Pomodoro Log` in today's Daily Jot. The plugin also counts pomodoros per task and shows the count in the sidebar and the floating timer.
+- **Log**: one line per pomodoro under `## Pomodoro Log` in the Daily Jot for the day the pomodoro ended. The plugin also counts pomodoros per task and shows the count in the sidebar and the floating timer.
 - **Split hint**: when a task reaches 6 🍅 (about 2.5 hours), you're asked whether to split it into smaller tasks.
 - **Floating timer**: an always-on-top mini window you can see from other apps.
 
