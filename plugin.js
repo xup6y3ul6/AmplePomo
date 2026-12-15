@@ -871,10 +871,12 @@
     drawPip();
   }
 
-  // Audio may only start after a user gesture, so the click handler creates the context early.
+  // Audio may only start after a user gesture, so every click creates or resumes the context.
+  // (Started from a task's ! menu, the first chime may stay silent until the sidebar is clicked.)
   function audio() {
     var Ctx = window.AudioContext || window.webkitAudioContext;
     if (!audio.ctx && Ctx) audio.ctx = new Ctx();
+    if (audio.ctx && audio.ctx.state === "suspended") audio.ctx.resume().catch(function() {});
     return audio.ctx;
   }
 
@@ -882,7 +884,6 @@
     try {
       var ctx = audio();
       if (!ctx) return;
-      if (ctx.state === "suspended") ctx.resume();
       [0, 0.35].forEach(function(offset) {
         var t = ctx.currentTime + offset;
         var osc = ctx.createOscillator(), gain = ctx.createGain();
