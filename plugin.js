@@ -164,7 +164,7 @@
       // The newer save wins, but keeps the log lines still pending here.
       const local = this._state ? this._state.pendingLogs : [];
       this._state = Object.assign(this._idleState(), saved);
-      this._set({ pendingLogs: this._pendingWith(local) });
+      this._set({ pendingLogs: this._pendingWith(app, local) });
     }
     const today = new Date(this._now()).toDateString();
     if (this._state.day !== today) this._set({ day: today, doneToday: 0, unripeToday: 0 });
@@ -310,11 +310,11 @@
       const sameDay = new Date(timeUp).toDateString() === s.day;
       const entry = this._logEntry(s, timeUp, this.constants.UNRIPE, " unconfirmed");
       this._goIdle();
-      this._set({ unripeToday: (s.unripeToday || 0) + (sameDay ? 1 : 0), pendingLogs: this._pendingWith([entry]) });
+      this._set({ unripeToday: (s.unripeToday || 0) + (sameDay ? 1 : 0), pendingLogs: this._pendingWith(app, [entry]) });
       await this._alone(this._persist(app));
       this._notify(app, `${this.constants.UNRIPE} The pomodoro that ended at ${this._clock(timeUp)} wasn't confirmed within ` +
         `${Math.round(cfg.packMs / 60000)} minutes, so it was logged as unripe and doesn't count.`);
-      await this._writeLogs(app, true);
+      await this._writeLogs(app, entry.id);
     } else if (s.phase === "break") {
       this._goIdle();
       await this._persist(app);
@@ -414,7 +414,7 @@
     }
     this._set({
       phase: "break", pomoStart: null, phaseStart: now, endsAt: now + breakMs, pausedRemaining: null,
-      task: taskDone ? null : s.task, counts, doneToday, pendingLogs: this._pendingWith([entry]),
+      task: taskDone ? null : s.task, counts, doneToday, pendingLogs: this._pendingWith(app, [entry]),
     });
     if (!(await this._persist(app, s))) return;
 
@@ -422,7 +422,7 @@
     // The line gets its ✅ only once the task really is checked off.
     if (checkedOff) this._set({ pendingLogs: this._state.pendingLogs.map(e => e.id === entry.id ? { ...e, line: `${e.line} ✅` } : e) });
     if (taskDone && !checkedOff && s.task) await this._keepUnfinishedTask(app, s.task, count, now);
-    await this._writeLogs(app, true);
+    await this._writeLogs(app, entry.id);
     if (!taskDone) this._splitHint(app, cfg, count);
   },
 
@@ -445,8 +445,8 @@
     const entry = this._logEntry(s, this._now(), this.constants.UNRIPE, " unfocused");
     // Settle before the first await, so the pomodoro can't be settled twice.
     this._goIdle();
-    this._set({ unripeToday: (s.unripeToday || 0) + 1, pendingLogs: this._pendingWith([entry]) });
-    if (await this._persist(app, s)) await this._writeLogs(app, true);
+    this._set({ unripeToday: (s.unripeToday || 0) + 1, pendingLogs: this._pendingWith(app, [entry]) });
+    if (await this._persist(app, s)) await this._writeLogs(app, entry.id);
   },
 
   // Minutes worked on the current pomodoro, excluding pauses and waiting for confirmation (at least 1).
@@ -526,7 +526,7 @@
       // Only replace a section when both this parser and Amplenote see exactly one; never guess which.
       const sections = (await jot.sections()).filter(section => section.heading && section.heading.text === this.constants.LOG_HEADING);
       if (bodies.length > 1 || sections.length !== 1) {
-        throw new Error(`couldn't tell which "${this.constants.LOG_HEADING}" section to add to; merge them into one`);
+        throw new Error(`couldn't tell which "${this.constants.LOG_HEADING}" section to add to; merge them, or make the heading plain text`);
       }
       const merged = bodies[0].trim() ? `${bodies[0].trimEnd()}\n${line}` : line;
       // replaceContent returns false when Amplenote doesn't find the section: add one rather than lose the line.
@@ -535,36 +535,39 @@
     await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
   },
 
-  // The pending log lines plus `entries`, by id. At most 20 are kept, so a Daily Jot that stays
-  // unwritable can't make the saved state grow without end; the oldest goes first.
-  _pendingWith(entries) {
-    const pending = this._state.pendingLogs.concat(entries.filter(entry => !this._state.pendingLogs.some(other => other.id === entry.id)));
-    if (pending.length > 20) console.warn("AmplePomo: too many unwritten log lines, dropping", pending.shift().line);
+  // The pending log lines plus `entries` (by id), oldest first. Only the latest 20 are kept, so a
+  // Daily Jot that stays unwritable can't make the saved state grow without end.
+  _pendingWith(app, entries) {
+    const pending = this._state.pendingLogs.concat(entries.filter(entry => !this._state.pendingLogs.some(other => other.id === entry.id)))
+      .sort((a, b) => a.at - b.at);
+    const dropped = pending.splice(0, pending.length - 20);
+    if (dropped.length) this._notify(app, `🍅 ${dropped.length} unwritten Daily Jot line(s) from ${new Date(dropped[0].at).toDateString()} on were dropped.`);
     return pending;
   },
 
-  // Writes the pending log lines one by one: one that fails stays pending without holding up
-  // the others, and the next try waits a minute (unless a pomodoro was just settled, which
-  // also tells the user when a line can't be written).
-  async _writeLogs(app, settling) {
-    if (this._writing || (!settling && this._now() < (this._retryAt || 0)) || !this._state.pendingLogs.length) return;
+  // Writes the pending log lines one by one: one that fails stays pending without holding up the
+  // others. A just-settled pomodoro's line (`newId`) is written right away, and the user is told if
+  // it can't be; the others are retried at most once a minute.
+  async _writeLogs(app, newId) {
+    const due = this._now() >= (this._retryAt || 0);
+    const todo = this._state.pendingLogs.filter(entry => due || entry.id === newId);
+    if (this._writing || !todo.length) return;
     this._writing = true;
     const written = [];
-    let failure = null;
-    for (const entry of this._state.pendingLogs) {
+    for (const entry of todo) {
       try {
         await this._writeLog(app, entry);
         written.push(entry.id);
       } catch (error) {
         console.error("AmplePomo: failed to log to Daily Jot", error);
-        failure = error;
+        this._retryAt = this._now() + 60000;
+        if (entry.id === newId) {
+          this._notify(app, `🍅 Couldn't write to the Daily Jot of ${new Date(entry.at).toDateString()} (${error.message}). ` +
+            "The line is kept, and AmplePomo will try again.");
+        }
       }
     }
-    this._retryAt = failure ? this._now() + 60000 : 0;
     this._writing = false;
-    if (failure && settling) {
-      this._notify(app, `🍅 Couldn't write to the Daily Jot (${failure.message}). The line is kept, and AmplePomo will try again.`);
-    }
     // Go on from the newest state, which may have been saved meanwhile (here or on another device),
     // and save it only if lines were written.
     const pending = this._load(app).pendingLogs.filter(entry => !written.includes(entry.id));

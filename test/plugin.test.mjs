@@ -359,7 +359,7 @@ test("a log line that couldn't be written is kept and written on a later reconci
   await t.embed("pack");
   await t.flush();
   assert.equal(t.logLines().length, 0);
-  assert.match(t.alerts.at(-1).message, /Couldn't write to the Daily Jot \(offline\)\. The line is kept, and AmplePomo will try again/);
+  assert.match(t.alerts.at(-1).message, /Couldn't write to the Daily Jot of Mon Nov 23 2026 \(offline\)\. The line is kept, and AmplePomo will try again/);
   assert.equal(JSON.parse(t.app.settings.pomoState).pendingLogs.length, 1);
 
   await t.embed("state"); // still offline: kept, and no new alert
@@ -436,7 +436,7 @@ test("the log section is found like Amplenote finds it, and a section it can't p
     [["insert", "## Pomodoro Log\n- 09:25 🍅 x 25m · p1\n", { atEnd: true }]]);
   // Two log sections: nothing is written; the line is kept to be written later.
   const twice = await write("## [Pomodoro Log](https://example.org)\nfirst\n## Pomodoro Log\nsecond", ["Pomodoro Log", "Pomodoro Log"]);
-  assert.deepEqual(twice, [["error", "couldn't tell which \"Pomodoro Log\" section to add to; merge them into one"]]);
+  assert.deepEqual(twice, [["error", "couldn't tell which \"Pomodoro Log\" section to add to; merge them, or make the heading plain text"]]);
   // This parser and Amplenote disagree: nothing is written either.
   assert.equal((await write("## Pomodoro Log\n- a", ["Pomodoro Log", "Pomodoro Log"]))[0][0], "error");
 });
@@ -487,14 +487,44 @@ test("a newer save keeps the lines still pending here, even when none could be w
   }
 });
 
-test("at most 20 unwritten log lines are kept, dropping the oldest", async ctx => {
-  const warn = ctx.mock.method(console, "warn", () => {});
+test("at most the latest 20 unwritten log lines are kept, whether added here or merged from a newer save", async () => {
   const t = setup();
+  await t.start();
+  t.plugin._set({ pendingLogs: [{ id: "here-1", at: T0, line: "- a" }, { id: "here-2", at: T0, line: "- b" }] });
+  saveNewerWork(t, { pendingLogs: Array.from({ length: 20 }, (_, i) => ({ id: `saved-${i}`, at: at(9, 0, i - 20) * 1000, line: "- c" })) });
   t.plugin._load(t.app);
-  for (let i = 0; i < 21; i++) t.plugin._set({ pendingLogs: t.plugin._pendingWith([{ id: `p${i}`, at: T0, line: `- ${i}` }]) });
   assert.equal(t.plugin._state.pendingLogs.length, 20);
-  assert.equal(t.plugin._state.pendingLogs[0].id, "p1");
-  assert.equal(warn.mock.callCount(), 1);
+  assert.deepEqual(t.plugin._state.pendingLogs.slice(-3).map(entry => entry.id), ["saved-19", "here-1", "here-2"]);
+  assert.match(t.alerts.at(-1).message, /^🍅 2 unwritten Daily Jot line\(s\) from Tue Nov 03 2026 on were dropped/);
+
+  t.plugin._set({ pendingLogs: t.plugin._pendingWith(t.app, [{ id: "new", at: T0 + 1, line: "- d" }]) });
+  assert.equal(t.plugin._state.pendingLogs.length, 20);
+  assert.equal(t.plugin._state.pendingLogs.at(-1).id, "new");
+});
+
+test("an old line that keeps failing is retried at most once a minute, and isn't reported when new lines are written", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  const tries = [];
+  const dailyJot = t.app.notes.dailyJot;
+  t.app.notes.dailyJot = async timestamp => {
+    if (timestamp >= at(0)) return dailyJot(timestamp);
+    tries.push(timestamp);
+    throw new Error("read-only"); // yesterday's jot
+  };
+  t.plugin._load(t.app);
+  t.plugin._set({ pendingLogs: [{ id: "old-1", at: at(23, 0, -1) * 1000, line: "- 23:00 🍅 Yesterday 25m" }] });
+  for (let i = 0; i < 3; i++) {
+    await t.start();
+    t.clock.now += 6000;
+    await t.embed("unripe");
+  }
+  assert.equal(t.logLines().length, 3);
+  assert.equal(tries.length, 1);
+  assert.equal(t.alerts.filter(alert => /Couldn't write/.test(alert.message)).length, 0);
+  t.advance(1);
+  await t.embed("state");
+  assert.equal(tries.length, 2);
 });
 
 test("writing pending lines keeps a newer timer saved meanwhile, and the lines still pending", async ctx => {

@@ -118,7 +118,7 @@ In today's Daily Jot:
 - A pomodoro goes in the Daily Jot of the day it ended, even if you confirm it after midnight.
 - The code at the end identifies the pomodoro. AmplePomo looks for it before writing, which keeps a pomodoro from being logged twice; that can't be guaranteed if two devices log the same pomodoro at the same moment, or if the code was deleted.
 - New lines go at the end of an existing `Pomodoro Log` section; if there isn't one, the section is added at the end of the note. If the note has more than one, nothing is written until you merge them.
-- If a line can't be written, you're told. The line is kept (up to 20 of them, oldest dropped first), and AmplePomo tries again while it runs, at most once a minute.
+- If a new line can't be written, you're told, with the day of the Daily Jot it's for. The line is kept and retried at most once a minute while AmplePomo runs. Up to 20 unwritten lines are kept; if older ones have to be dropped, you're told.
 
 ## Settings
 
