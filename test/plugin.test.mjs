@@ -65,7 +65,10 @@ function setup({ settings = {}, taskContent = "Write report", jot = "# Today\n" 
     async updateTask(uuid, updates) { Object.assign(tasks[uuid], updates); return true; },
     promptResponse: null,
     async prompt(message, options) { prompts.push({ message, options }); return app.promptResponse; },
-    async getTaskDomains() { return domains.map(({ uuid, name }) => ({ uuid, name, notes: [] })); },
+    async getTaskDomains() {
+      return domains.map(({ uuid, name, taskUUIDs }) =>
+        ({ uuid, name, notes: [...new Set(taskUUIDs.map(id => tasks[id].noteUUID))].map(noteUUID => ({ uuid: noteUUID })) }));
+    },
     async getTaskDomainTasks(uuid) {
       const domain = domains.find(d => d.uuid === uuid);
       return domain.taskUUIDs.map(id => ({ ...tasks[id] })).filter(t => !t.completedAt);
@@ -541,6 +544,16 @@ test("lists today's scheduled tasks across domains, in start order, as plain tex
   const list = await t.embed("tasks");
   assert.deepEqual(list.map(task => task.uuid), ["early", "late"]);
   assert.deepEqual(list[1], { uuid: "late", text: "Review PR now", startAt: at(15) * 1000, tomatoes: 3 });
+});
+
+test("a task domain whose notes are all in a larger domain isn't fetched again", async () => {
+  const t = setup();
+  t.addTask({ uuid: "late", content: "Review PR", startAt: at(15) });
+  const fetched = [];
+  const getTaskDomainTasks = t.app.getTaskDomainTasks;
+  t.app.getTaskDomainTasks = uuid => { fetched.push(uuid); return getTaskDomainTasks(uuid); };
+  assert.deepEqual((await t.embed("tasks")).map(task => task.uuid), ["late"]);
+  assert.deepEqual(fetched, ["d-total"]);
 });
 
 test("starting a task from the sidebar list doesn't reopen the sidebar", async () => {

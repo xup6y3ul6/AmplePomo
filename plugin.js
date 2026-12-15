@@ -599,7 +599,16 @@
       dayEnd.setDate(dayEnd.getDate() + 1);
       const from = dayStart.getTime() / 1000, to = dayEnd.getTime() / 1000;
 
-      const domains = (await app.getTaskDomains()) || [];
+      // Domains overlap (one often covers every note): skip a domain whose notes are all in larger ones.
+      const seen = new Set();
+      const domains = ((await app.getTaskDomains()) || [])
+        .sort((a, b) => (b.notes || []).length - (a.notes || []).length)
+        .filter(domain => {
+          const notes = (domain.notes || []).map(note => note.uuid);
+          const covered = notes.length > 0 && notes.every(uuid => seen.has(uuid));
+          notes.forEach(uuid => seen.add(uuid));
+          return !covered;
+        });
       const lists = await Promise.all(domains.map(domain => app.getTaskDomainTasks(domain.uuid)));
       const byUUID = new Map();
       lists.forEach(tasks => (tasks || []).forEach(task => {
