@@ -852,6 +852,20 @@ test("not focused only applies to a running pomodoro, and only once", async () =
   assert.equal(t.plugin._state.unripeToday, 1);
 });
 
+test("menu checks only look: they don't save, log or alert", async () => {
+  const t = setup();
+  await t.start();
+  const saved = t.app.settings.pomoState;
+  const check = name => t.plugin.appOption[name].check.call(t.plugin, t.app);
+  t.advance(25);
+  assert.deepEqual([check("Pomodoro: Confirm done ✓"), check("Pomodoro: Not focused 🫑"), check("Pomodoro: Stop")], [true, true, true]);
+  t.advance(10);
+  assert.deepEqual([check("Pomodoro: Confirm done ✓"), check("Pomodoro: Not focused 🫑"), check("Pomodoro: Stop")], [false, false, false]);
+  assert.equal(t.app.settings.pomoState, saved);
+  assert.equal(t.alerts.length, 0);
+  assert.equal(t.logLines().length, 0);
+});
+
 test("the unripe count resets on a new day and shows in the sidebar", async () => {
   const t = setup();
   await t.start();

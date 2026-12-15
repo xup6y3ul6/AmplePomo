@@ -42,16 +42,16 @@
       await this._openTimer(app);
     },
     "Pomodoro: Confirm done ✓": {
-      check: async function(app) {
-        return (await this._reconcile(app)).phase === "pack";
+      check(app) {
+        return this._phaseNow(app) === "pack";
       },
       run: async function(app) {
         await this._pack(app);
       },
     },
     "Pomodoro: Not focused 🫑": {
-      check: async function(app) {
-        const phase = (await this._reconcile(app)).phase;
+      check(app) {
+        const phase = this._phaseNow(app);
         return phase === "work" || phase === "pack";
       },
       run: async function(app) {
@@ -59,10 +59,11 @@
       },
     },
     "Pomodoro: Stop": {
-      check: async function(app) {
-        return (await this._reconcile(app)).phase !== "idle";
+      check(app) {
+        return this._phaseNow(app) !== "idle";
       },
       run: async function(app) {
+        await this._reconcile(app);
         await this._stop(app);
       },
     },
@@ -227,6 +228,14 @@
     removed.forEach(uuid => delete counts[uuid]);
     this._set({ counts });
     await this._persist(app);
+  },
+
+  // The phase _reconcile would move to right now, without saving, logging or alerting
+  // anything: appOption checks only decide whether to show an option.
+  _phaseNow(app) {
+    const s = this._load(app), now = this._now();
+    if (s.phase === "idle" || s.pausedRemaining != null || now < s.endsAt) return s.phase;
+    return s.phase === "work" && now < s.endsAt + this._config(app).packMs ? "pack" : "idle";
   },
 
   // Applies time-driven transitions. Idempotent; every entry point calls it first.
