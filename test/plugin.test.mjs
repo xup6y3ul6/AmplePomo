@@ -604,6 +604,32 @@ test("other calls wait until a pomodoro is settled, so they don't log or save it
   assert.deepEqual(t.logLines(), ["- 09:12 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 12m ✅"]);
 });
 
+test("a call that was already syncing waits for a pomodoro being settled before it logs or saves", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  await t.start();
+  t.advance(12);
+  t.plugin._set({ counts: { "task-1": 1 } });
+  t.plugin._prunedDay = null; // the daily cleanup is due, so the sync looks the task up
+  let lookedUp, refuse;
+  const getTask = t.app.getTask;
+  t.app.getTask = uuid => new Promise(resolve => { lookedUp = () => resolve(getTask(uuid)); });
+  const syncing = t.embed("state");
+  await t.flush();
+  t.app.getTask = getTask;
+  const setSetting = t.app.setSetting;
+  t.app.setSetting = () => new Promise((resolve, reject) => { refuse = reject; });
+  const finishing = t.embed("finish");
+  await t.flush();
+  t.app.setSetting = setSetting;
+  lookedUp();
+  await t.flush();
+  refuse(new Error("quota"));
+  const [synced, finished] = await Promise.all([syncing, finishing]);
+  assert.deepEqual([synced.phase, finished.phase, JSON.parse(t.app.settings.pomoState).phase], ["work", "work", "work"]);
+  assert.equal(t.logLines().length, 0);
+});
+
 test("a settled pomodoro's log line is saved with it, so a reloaded plugin still writes it", async ctx => {
   ctx.mock.method(console, "error", () => {});
   const t = setup();

@@ -225,10 +225,14 @@
     }
   },
 
-  // Settling a pomodoro runs alone: entry points wait for it in _reconcile, so nothing sees it half-done.
+  // Settling a pomodoro runs alone: other work awaits _settled() after its own awaits, so nothing sees it half-done.
   _alone(settling) {
     this._settling = settling.catch(() => {});
     return settling;
+  },
+  async _settled() {
+    for (let settling; settling !== this._settling;) await (settling = this._settling);
+    return this._state;
   },
 
   // Once a day, forget the pomodoro counts of tasks that were checked off,
@@ -250,7 +254,7 @@
       }
     }));
     // Read the counts again after the awaits: they may have changed meanwhile.
-    const counts = Object.assign({}, this._state.counts);
+    const counts = Object.assign({}, (await this._settled()).counts);
     const removed = gone.filter(uuid => uuid in counts);
     if (!removed.length) return;
     removed.forEach(uuid => delete counts[uuid]);
@@ -267,11 +271,11 @@
 
   // Applies time-driven transitions. Idempotent; every entry point calls it first, the actions below don't.
   async _reconcile(app) {
-    await this._settling;
+    await this._settled();
     this._load(app);
     await this._pruneCounts(app);
     await this._writeLogs(app);
-    const s = this._state;
+    const s = await this._settled();
     const now = this._now();
     if (s.phase === "idle" || s.pausedRemaining != null || now < s.endsAt) return s;
 
@@ -533,6 +537,7 @@
   // Writes pending log lines one by one; one that fails stays pending without holding up the others. A new
   // line (`newId`) is written right away, and the user is told if it fails; others wait a minute between tries.
   async _writeLogs(app, newId) {
+    if (!newId) await this._settled(); // a settling pomodoro writes its own line (newId) without waiting for itself
     const due = this._now() >= (this._retryAt || 0);
     const todo = this._state.pendingLogs.filter(entry => due || entry.id === newId);
     if (this._writing || !todo.length) return;
@@ -550,6 +555,7 @@
       }
     }
     this._writing = false;
+    if (!newId) await this._settled();
     // Go on from the newest state (it may have been saved meanwhile, here or elsewhere); save if lines were written.
     const pending = this._load(app).pendingLogs.filter(entry => !written.includes(entry.id));
     if (pending.length < this._state.pendingLogs.length) {
