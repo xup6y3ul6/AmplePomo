@@ -497,12 +497,18 @@
     const content = await jot.content();
     if (content.includes(id)) return;
 
-    const body = this._sectionBody(content, this.constants.LOG_HEADING);
-    const merged = body && body.trim() ? `${body.trimEnd()}\n${line}` : line;
-    // replaceContent returns false when Amplenote doesn't find the section: add one rather than lose the line.
-    if (body == null || (await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } })) === false) {
-      await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
+    const bodies = this._sectionBodies(content, this.constants.LOG_HEADING);
+    if (bodies.length) {
+      // Only replace a section when both this parser and Amplenote see exactly one; never guess which.
+      const sections = (await jot.sections()).filter(section => section.heading && section.heading.text === this.constants.LOG_HEADING);
+      if (bodies.length > 1 || sections.length !== 1) {
+        throw new Error(`couldn't tell which "${this.constants.LOG_HEADING}" section to add to; merge them into one`);
+      }
+      const merged = bodies[0].trim() ? `${bodies[0].trimEnd()}\n${line}` : line;
+      // replaceContent returns false when Amplenote doesn't find the section: add one rather than lose the line.
+      if ((await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } })) !== false) return;
     }
+    await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
   },
 
   // Retries the log lines that couldn't be written before, quietly (the user was told then).
@@ -522,22 +528,29 @@
     }
   },
 
-  // Returns the markdown of the section under `heading`, or null when the heading isn't there.
-  // As in Amplenote, a section ends at the next heading of any level or at a horizontal rule,
-  // and lines inside fenced code blocks are neither. Heading text is compared without formatting.
-  _sectionBody(markdown, heading) {
-    let fenced = false, body = null;
+  // Returns the markdown of each section whose heading reads `heading`. As in Amplenote, a
+  // section ends at the next heading of any level or at a horizontal rule; lines in a fenced
+  // code block (closed only by a matching fence) are neither; heading text is compared as plain
+  // text, without links or paired formatting.
+  _sectionBodies(markdown, heading) {
+    const bodies = [];
+    let fence = null, body = null;
     for (const line of (markdown || "").split("\n")) {
-      if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-      const match = !fenced && line.match(/^#{1,6}\s+(.*?)\s*$/);
-      if (match || (!fenced && /^ {0,3}([-*_])( *\1){2,} *$/.test(line))) {
-        if (body) return body.join("\n");
-        if (match && match[1].replace(/[*_~`]/g, "") === heading) body = [];
+      const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      const code = fence || marker;
+      if (!fence && marker) fence = marker[1];
+      else if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      const match = !code && line.match(/^#{1,6}\s+(.*?)\s*$/);
+      if (match || (!code && /^ {0,3}([-*_])( *\1){2,} *$/.test(line))) {
+        if (body) bodies.push(body.join("\n"));
+        const text = match && match[1].replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|\*|_|`)(.+?)\1/g, "$2");
+        body = text === heading ? [] : null;
       } else if (body) {
         body.push(line);
       }
     }
-    return body && body.join("\n");
+    if (body) bodies.push(body.join("\n"));
+    return bodies;
   },
 
   // Checks the task off in Amplenote. The task text itself is left alone.

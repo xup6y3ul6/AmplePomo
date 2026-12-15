@@ -31,15 +31,19 @@ function setup({ settings = {}, taskContent = "Write report", jot = "# Today\n" 
   };
   // Like Amplenote: a section runs to the next heading of any level or a horizontal rule,
   // not counting lines in code blocks; headings match without their formatting.
-  const replaceSection = (markdown, { section }) => {
-    const lines = jotNote.content.split("\n");
+  // (Tricky markdown is tested against fixed sections instead; see jotFixture.)
+  const breaksOf = lines => {
     let fenced = false;
-    const breaks = lines.map(line => {
+    return lines.map(line => {
       if (line.startsWith("```")) fenced = !fenced;
       if (fenced || line.startsWith("```")) return null;
       if (/^#{1,3}\s/.test(line)) return line.replace(/^#+\s+/, "").replace(/\*\*/g, "");
       return /^(---|\*\*\*)$/.test(line) ? "" : null;
     });
+  };
+  const replaceSection = (markdown, { section }) => {
+    const lines = jotNote.content.split("\n");
+    const breaks = breaksOf(lines);
     const start = breaks.indexOf(section.heading.text);
     if (start === -1) return false;
     let end = start + 1;
@@ -76,6 +80,7 @@ function setup({ settings = {}, taskContent = "Write report", jot = "# Today\n" 
           async content() { return jotNote.exists ? jotNote.content : ""; },
           async insertContent(markdown, options) { insert(markdown, options); },
           async replaceContent(markdown, options) { jotNote.exists = true; return replaceSection(markdown, options); },
+          async sections() { return breaksOf(jotNote.content.split("\n")).filter(b => b != null).map(text => ({ heading: text ? { text } : null })); },
         };
       },
     },
@@ -386,6 +391,45 @@ test("a retried log line that did get written the first time isn't written again
   await t.embed("state");
   assert.equal(t.logLines().length, 2);
   assert.equal(t.plugin._state.pendingLogs.length, 0);
+});
+
+// A Daily Jot whose sections are given as Amplenote would report them, so these tests don't
+// depend on a second markdown parser. Records what the plugin asks it to do.
+function jotFixture(content, headings) {
+  const calls = [];
+  const jot = {
+    async content() { return content; },
+    async sections() { return headings.map(text => ({ heading: text == null ? null : { text, level: 2 } })); },
+    async replaceContent(markdown, options) { calls.push(["replace", markdown, options.section.heading.text]); return true; },
+    async insertContent(markdown, options) { calls.push(["insert", markdown, options]); },
+  };
+  return { calls, app: { notes: { dailyJot: async () => jot } } };
+}
+
+test("the log section is found like Amplenote finds it, and a section it can't pin down is never overwritten", async () => {
+  const t = setup();
+  const entry = { id: "p1", at: t.clock.now, line: "- 09:25 🍅 x 25m · p1" };
+  const write = async (content, headings) => {
+    const jot = jotFixture(content, headings);
+    await t.plugin._writeLog(jot.app, entry).catch(error => jot.calls.push(["error", error.message]));
+    return jot.calls;
+  };
+  // A ~~~ line inside a ``` block doesn't close it, so "# sample" stays inside the section.
+  assert.deepEqual(await write("# Today\n## Pomodoro Log\n- a\n```\n~~~\n# sample\n```\n## Notes\nn", ["Today", "Pomodoro Log", "Notes"]),
+    [["replace", "- a\n```\n~~~\n# sample\n```\n- 09:25 🍅 x 25m · p1", "Pomodoro Log"]]);
+  // Headings are compared as plain text: a linked or bold heading is the log section...
+  assert.deepEqual(await write("## [Pomodoro Log](https://example.org)\n- a", ["Pomodoro Log"]),
+    [["replace", "- a\n- 09:25 🍅 x 25m · p1", "Pomodoro Log"]]);
+  assert.deepEqual(await write("## __Pomodoro__ Log\n- a", ["Pomodoro Log"]),
+    [["replace", "- a\n- 09:25 🍅 x 25m · p1", "Pomodoro Log"]]);
+  // ...but a stray underscore isn't formatting, so this one isn't: a new section is added.
+  assert.deepEqual(await write("## Pomodo_ro Log\n- a", ["Pomodo_ro Log"]),
+    [["insert", "## Pomodoro Log\n- 09:25 🍅 x 25m · p1\n", { atEnd: true }]]);
+  // Two log sections: nothing is written; the line is kept to be written later.
+  const twice = await write("## [Pomodoro Log](https://example.org)\nfirst\n## Pomodoro Log\nsecond", ["Pomodoro Log", "Pomodoro Log"]);
+  assert.deepEqual(twice, [["error", "couldn't tell which \"Pomodoro Log\" section to add to; merge them into one"]]);
+  // This parser and Amplenote disagree: nothing is written either.
+  assert.equal((await write("## Pomodoro Log\n- a", ["Pomodoro Log", "Pomodoro Log"]))[0][0], "error");
 });
 
 test("a deleted task doesn't break logging", async () => {
