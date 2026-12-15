@@ -432,6 +432,66 @@ test("the log section is found like Amplenote finds it, and a section it can't p
   assert.equal((await write("## Pomodoro Log\n- a", ["Pomodoro Log", "Pomodoro Log"]))[0][0], "error");
 });
 
+test("a log line that keeps failing doesn't hold up the others, and is retried at most once a minute", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  const days = [];
+  const dailyJot = t.app.notes.dailyJot;
+  t.app.notes.dailyJot = async timestamp => {
+    days.push(timestamp);
+    if (timestamp < at(0)) throw new Error("read-only"); // yesterday's jot
+    return dailyJot(timestamp);
+  };
+  t.plugin._load(t.app);
+  t.plugin._set({ pendingLogs: [
+    { id: "old-1", at: at(23, 0, -1) * 1000, line: "- 23:00 🍅 Yesterday 25m" },
+    { id: "new-1", at: T0, line: "- 09:00 🍅 Today 25m" },
+  ] });
+  await t.embed("state");
+  assert.deepEqual(t.logLines(), ["- 09:00 🍅 Today 25m"]);
+  assert.deepEqual(t.plugin._state.pendingLogs.map(entry => entry.id), ["old-1"]);
+  await t.embed("state");
+  assert.equal(days.length, 2); // not retried within a minute
+  t.advance(1);
+  await t.embed("state");
+  assert.equal(days.length, 3);
+});
+
+test("at most 20 unwritten log lines are kept, dropping the oldest", async ctx => {
+  const warn = ctx.mock.method(console, "warn", () => {});
+  const t = setup();
+  t.plugin._load(t.app);
+  for (let i = 0; i < 21; i++) t.plugin._set({ pendingLogs: t.plugin._pendingWith({ id: `p${i}`, at: T0, line: `- ${i}` }) });
+  assert.equal(t.plugin._state.pendingLogs.length, 20);
+  assert.equal(t.plugin._state.pendingLogs[0].id, "p1");
+  assert.equal(warn.mock.callCount(), 1);
+});
+
+test("writing pending lines keeps a newer timer saved meanwhile, and the lines still pending", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  t.plugin._load(t.app);
+  t.plugin._set({ pendingLogs: [{ id: "p-1", at: T0, line: "- 09:00 🍅 Earlier 25m" }, { id: "p-2", at: T0, line: "- 09:00 🍅 Fails 25m" }] });
+  await t.plugin._persist(t.app);
+  const saved = JSON.parse(t.app.settings.pomoState);
+  const dailyJot = t.app.notes.dailyJot;
+  t.app.notes.dailyJot = async timestamp => {
+    // Meanwhile, another device starts a pomodoro (and hasn't seen the pending lines).
+    t.app.settings.pomoState = JSON.stringify({ ...saved, phase: "work", pomoId: "NEW", pomoStart: T0, phaseStart: T0,
+      endsAt: T0 + 25 * MINUTE, pendingLogs: [], updatedAt: saved.updatedAt + 1000 });
+    const jot = await dailyJot(timestamp);
+    return { ...jot, async replaceContent() { throw new Error("busy"); }, async insertContent(markdown, options) {
+      if (markdown.includes("Fails")) throw new Error("busy");
+      return jot.insertContent(markdown, options);
+    } };
+  };
+  await t.embed("state");
+  const now = JSON.parse(t.app.settings.pomoState);
+  assert.equal(now.pomoId, "NEW");
+  assert.deepEqual(now.pendingLogs.map(entry => entry.id), ["p-2"]);
+  assert.deepEqual(t.logLines(), ["- 09:00 🍅 Earlier 25m"]);
+});
+
 test("a deleted task doesn't break logging", async () => {
   const t = setup();
   await t.start();

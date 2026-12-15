@@ -246,7 +246,7 @@
   async _reconcile(app) {
     this._load(app);
     await this._pruneCounts(app);
-    await this._retryLogs(app);
+    await this._writeLogs(app);
     const s = this._state;
     const now = this._now();
     if (s.phase === "idle" || s.pausedRemaining != null || now < s.endsAt) return s;
@@ -483,7 +483,7 @@
     } catch (error) {
       console.error("AmplePomo: failed to log to Daily Jot", error);
       this._notify(app, `🍅 Done, but couldn't write to the Daily Jot (${error.message}). AmplePomo will try again later.`);
-      this._set({ pendingLogs: this._state.pendingLogs.concat(entry) });
+      this._set({ pendingLogs: this._pendingWith(entry) });
       await this._persist(app);
     }
   },
@@ -511,21 +511,41 @@
     await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
   },
 
-  // Retries the log lines that couldn't be written before, quietly (the user was told then).
-  async _retryLogs(app) {
-    if (this._retrying || !this._state.pendingLogs.length) return;
-    this._retrying = true;
-    try {
-      for (const entry of this._state.pendingLogs) {
+  // The pending log lines with `entry` added. At most 20 are kept, so a Daily Jot that stays
+  // unwritable can't make the saved state grow without end; the oldest goes first.
+  _pendingWith(entry) {
+    const pending = this._state.pendingLogs.concat(entry);
+    if (pending.length > 20) console.warn("AmplePomo: too many unwritten log lines, dropping", pending.shift().line);
+    return pending;
+  },
+
+  // Writes the pending log lines one by one: one that fails stays pending without holding up
+  // the others, and the next try waits a minute. Returns the last error, if any.
+  async _writeLogs(app) {
+    if (this._writing || this._now() < (this._retryAt || 0) || !this._state.pendingLogs.length) return;
+    this._writing = true;
+    const local = this._state.pendingLogs, written = [];
+    let failure = null;
+    for (const entry of local) {
+      try {
         await this._writeLog(app, entry);
-        this._set({ pendingLogs: this._state.pendingLogs.filter(pending => pending.id !== entry.id) });
-        await this._persist(app);
+        written.push(entry.id);
+      } catch (error) {
+        console.error("AmplePomo: failed to log to Daily Jot", error);
+        failure = error;
       }
-    } catch (error) {
-      // Still failing: try again next time.
-    } finally {
-      this._retrying = false;
     }
+    this._retryAt = failure ? this._now() + 60000 : 0;
+    this._writing = false;
+    if (written.length) {
+      // The state may have moved on meanwhile (here or on another device): start from the newest,
+      // keep every line still pending in it or here, and drop only the ones just written.
+      const latest = this._load(app).pendingLogs;
+      const pending = latest.concat(local.filter(entry => !latest.some(other => other.id === entry.id)));
+      this._set({ pendingLogs: pending.filter(entry => !written.includes(entry.id)) });
+      await this._persist(app);
+    }
+    return failure;
   },
 
   // Returns the markdown of each section whose heading reads `heading`. As in Amplenote, a
