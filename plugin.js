@@ -47,6 +47,7 @@
         return this._phaseNow(app) === "pack";
       },
       run: async function(app) {
+        await this._reconcile(app);
         await this._pack(app);
       },
     },
@@ -56,6 +57,7 @@
         return phase === "work" || phase === "pack";
       },
       run: async function(app) {
+        await this._reconcile(app);
         await this._unripe(app);
       },
     },
@@ -239,7 +241,8 @@
     return s.phase === "work" && now < s.endsAt + this._config(app).packMs ? "pack" : "idle";
   },
 
-  // Applies time-driven transitions. Idempotent; every entry point calls it first.
+  // Applies time-driven transitions. Idempotent; every entry point calls it first, so the
+  // actions below (_again, _pack, _finish, _unripe, _extend, _pause, _resume, _stop) don't.
   async _reconcile(app) {
     this._load(app);
     await this._pruneCounts(app);
@@ -265,11 +268,8 @@
         ],
       }, async choice => {
         await this._reconcile(app);
-        if (this._state.phase !== "pack" || this._state.pomoId !== pomoId) return;
-        if (choice === -1) return this._pack(app);
-        if (choice === "finish") return this._finish(app);
-        if (choice === "extend") return this._extend(app);
-        if (choice === "unripe") return this._unripe(app);
+        // onEmbedCall ignores the choice if this pomodoro is gone.
+        if (this._state.phase === "pack") await this.onEmbedCall(app, choice === -1 ? "pack" : choice, pomoId);
       });
     } else if (s.phase === "work" || s.phase === "pack") {
       // Not confirmed in time: log it as unripe, like "Not focused". This may only be
@@ -341,8 +341,6 @@
 
   // Next pomodoro on the same task, from idle or during a break (ending it early).
   async _again(app, openSidebar = true) {
-    await this._reconcile(app);
-    // Read this._state after the await: a concurrent call may have moved it on.
     const s = this._state;
     if ((s.phase !== "idle" && s.phase !== "break") || !s.task) return;
     // The task may have been checked off, dismissed, deleted or renamed since.
@@ -359,13 +357,11 @@
 
   // "Pomodoro done ✓": the pomodoro counts, the task carries on.
   async _pack(app) {
-    await this._reconcile(app);
     if (this._state.phase === "pack") await this._complete(app, false);
   },
 
   // "Task done ✓": the pomodoro counts (even if cut short) and the task gets checked off.
   async _finish(app) {
-    await this._reconcile(app);
     const phase = this._state.phase;
     if (phase === "work" || phase === "pack") await this._complete(app, true);
   },
@@ -415,7 +411,6 @@
   // today's pomodoros, the task's count or the long-break cycle, and earns no
   // break. The task is kept, so "One more" can retry it right away.
   async _unripe(app) {
-    await this._reconcile(app);
     const s = this._state;
     if (s.phase !== "work" && s.phase !== "pack") return;
     const now = this._now();
@@ -435,7 +430,6 @@
   },
 
   async _extend(app) {
-    await this._reconcile(app);
     const s = this._state;
     if (s.phase !== "pack") return;
     const now = this._now();

@@ -82,7 +82,7 @@ Set Work, Short break and Confirmation window to `1` minute, then check:
 ## Releasing an update
 
 1. Make and test the change in the dev note (`node --test`, plus the manual checks above that it touches).
-2. Bump `constants.VERSION` in `plugin.js`, and the version line in `instructions`.
+2. Bump `constants.VERSION` in `plugin.js`, and the version line in `instructions`. The plugin doesn't read `VERSION`; it marks which release the pasted code is.
 3. Add an entry to `CHANGELOG.md`.
 4. Paste the new `plugin.js` into the public note's code block. Everyone who installed it gets the new version.
 5. Be careful when you rename a setting or change the shape of `pomoState`. Installed users already have values saved under the old names, so keep reading the old name too (see how `_config` reads "Pack window minutes").

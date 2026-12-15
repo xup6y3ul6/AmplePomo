@@ -48,12 +48,6 @@ function setup({ settings = {}, taskContent = "Write report", jot = "# Today\n" 
     jotNote.content = lines.join("\n");
     return true;
   };
-  // Like Amplenote: a future Daily Jot has no uuid until it's created, and only its
-  // note interface methods create it; app.*NoteContent need an existing note.
-  const existing = handle => {
-    if (!jotNote.exists || !handle || handle.uuid !== "jot-1") throw new Error("Note not found");
-  };
-
   const app = {
     settings: { ...settings },
     context: {},
@@ -85,9 +79,6 @@ function setup({ settings = {}, taskContent = "Write report", jot = "# Today\n" 
         };
       },
     },
-    async getNoteContent(handle) { existing(handle); return jotNote.content; },
-    async insertNoteContent(handle, markdown, options) { existing(handle); insert(markdown, options); },
-    async replaceNoteContent(handle, markdown, options) { existing(handle); return replaceSection(markdown, options); },
   };
 
   const start = () => plugin.taskOption["🍅 Start Pomodoro"].call(plugin, app, { ...task });
@@ -1014,7 +1005,8 @@ test("a stale break-over alert doesn't restart a different task", async () => {
   assert.equal(t.plugin._state.phase, "idle");
 });
 
-test("if the task can't be checked off, the pomodoro counts but the task stays open", async () => {
+test("if the task can't be checked off, the pomodoro counts but the task stays open", async ctx => {
+  ctx.mock.method(console, "error", () => {});
   for (const failure of [() => { throw new Error("offline"); }, () => false]) {
     const t = setup();
     t.app.updateTask = async () => failure();
