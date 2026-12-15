@@ -507,6 +507,26 @@ test("at most the latest 20 unwritten log lines are kept, whether added here or 
   assert.equal(t.plugin._state.pendingLogs.at(-1).id, "new");
 });
 
+test("lines just written don't count toward the 20 kept when a newer save comes in meanwhile", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  await t.start();
+  const ok = { id: "ok", at: T0, line: "- 09:00 🍅 ok 25m" }, fail = { id: "fail", at: T0 + MINUTE, line: "- 09:01 🍅 fail 25m" };
+  t.plugin._set({ pendingLogs: [ok, fail] });
+  await t.plugin._persist(t.app);
+  const older = Array.from({ length: 20 }, (_, i) => ({ id: `b${i}`, at: at(9, 0, i - 20) * 1000, line: "- c" }));
+  const dailyJot = t.app.notes.dailyJot;
+  t.app.notes.dailyJot = async timestamp => {
+    if (timestamp * 1000 !== fail.at) return dailyJot(timestamp);
+    saveNewerWork(t, { pendingLogs: older });
+    throw new Error("offline");
+  };
+  await t.embed("state");
+  assert.deepEqual(t.logLines(), ["- 09:00 🍅 ok 25m"]);
+  assert.deepEqual(JSON.parse(t.app.settings.pomoState).pendingLogs.map(entry => entry.id), [...older.slice(1).map(entry => entry.id), "fail"]);
+  assert.match(t.alerts.at(-1).message, /^🍅 1 unwritten Daily Jot line\(s\) from Tue Nov 03 2026 on were dropped/);
+});
+
 test("an old line that keeps failing is retried at most once a minute, and isn't reported when new lines are written", async ctx => {
   ctx.mock.method(console, "error", () => {});
   const t = setup();

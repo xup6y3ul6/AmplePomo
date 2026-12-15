@@ -157,13 +157,13 @@
   // in app.settings replaces it only when it is newer: that is how a change made on
   // another device (or in another window) gets picked up. An older saved copy is
   // ignored, since setSetting isn't guaranteed to show up in app.settings right away.
-  _load(app) {
+  _load(app, written) {
     const saved = this._saved(app);
     if (!this._state || (saved && (saved.updatedAt || 0) > (this._state.updatedAt || 0))) {
       // The newer save wins, but keeps the log lines still pending here; if that changes them, they're saved again.
       const local = this._state ? this._state.pendingLogs : [];
       this._state = Object.assign(this._idleState(), saved);
-      const pending = this._pendingWith(app, local);
+      const pending = this._pendingWith(app, local, written);
       this._unsaved = pending.length !== this._state.pendingLogs.length || pending.some(entry => !this._state.pendingLogs.includes(entry));
       this._set({ pendingLogs: pending });
     }
@@ -528,10 +528,10 @@
     await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
   },
 
-  // The pending log lines plus `entries` (by id), oldest first; only the latest 20 are kept, to bound the state.
-  _pendingWith(app, entries) {
+  // The pending log lines plus `entries` (by id), minus those `written`, oldest first; only the latest 20 are kept.
+  _pendingWith(app, entries, written = []) {
     const pending = this._state.pendingLogs.concat(entries.filter(entry => !this._state.pendingLogs.some(other => other.id === entry.id)))
-      .sort((a, b) => a.at - b.at);
+      .filter(entry => !written.includes(entry.id)).sort((a, b) => a.at - b.at);
     const dropped = pending.splice(0, pending.length - 20);
     if (dropped.length) this._notify(app, `🍅 ${dropped.length} unwritten Daily Jot line(s) from ${new Date(dropped[0].at).toDateString()} on were dropped.`);
     return pending;
@@ -559,7 +559,7 @@
     if (!newId) await this._settled();
     // Go on from the newest state (it may have been saved meanwhile, here or elsewhere). Save it if lines were
     // written, or if merging a newer save changed the pending lines (even if none could be written now).
-    const pending = this._load(app).pendingLogs.filter(entry => !written.includes(entry.id));
+    const pending = this._load(app, written).pendingLogs.filter(entry => !written.includes(entry.id));
     if (pending.length < this._state.pendingLogs.length || this._unsaved) {
       this._set({ pendingLogs: pending });
       await this._persist(app);
