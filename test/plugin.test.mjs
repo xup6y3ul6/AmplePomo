@@ -612,6 +612,22 @@ test("there is nothing to continue after the task was finished", async () => {
   assert.equal(view.phase, "break");
 });
 
+test("continuing a task uses its current text, and stops if it was finished elsewhere", async () => {
+  const t = setup();
+  await t.start();
+  await t.embed("unripe");
+  t.tasks["task-1"].content = "Write the report";
+  assert.equal((await t.embed("again")).taskText, "Write the report");
+
+  await t.embed("unripe");
+  t.tasks["task-1"].completedAt = at(9, 30);
+  const view = await t.embed("again");
+  await t.flush();
+  assert.equal(view.phase, "idle");
+  assert.equal(view.taskText, null);
+  assert.match(t.alerts.at(-1).message, /nothing to continue/);
+});
+
 test("the break-over alert can start the next pomodoro on the same task", async () => {
   const t = setup();
   await t.start();

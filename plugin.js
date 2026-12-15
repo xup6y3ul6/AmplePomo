@@ -325,7 +325,17 @@
     await this._reconcile(app);
     // Read this._state after the await: a concurrent call may have moved it on.
     const s = this._state;
-    if ((s.phase === "idle" || s.phase === "break") && s.task) await this._start(app, s.task, openSidebar);
+    if ((s.phase !== "idle" && s.phase !== "break") || !s.task) return;
+    // The task may have been checked off, dismissed, deleted or renamed since.
+    const task = await app.getTask(s.task.uuid);
+    if (this._state.phase !== s.phase || this._state.task !== s.task) return;
+    if (!task || task.completedAt || task.dismissedAt) {
+      this._set({ task: null });
+      await this._persist(app);
+      this._notify(app, "That task was checked off, dismissed or deleted, so there's nothing to continue.");
+      return;
+    }
+    await this._start(app, this._taskRef({ ...task, uuid: s.task.uuid }), openSidebar);
   },
 
   // "Pomodoro done ✓": the pomodoro counts, the task carries on.
