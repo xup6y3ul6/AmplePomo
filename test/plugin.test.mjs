@@ -848,6 +848,44 @@ test("a time's-up alert still works for its own pomodoro after a while", async (
   assert.ok(t.tasks["task-1"].completedAt);
 });
 
+test("a sidebar command meant for an earlier pomodoro is ignored", async () => {
+  const t = setup();
+  t.addTask({ uuid: "task-2", content: "Other task" });
+  await t.start();
+  const old = await t.embed("state");
+  await t.embed("stop", old.pomoId); // discarded, e.g. on another device
+  const current = await t.embed("start", "task-2");
+
+  const view = await t.embed("finish", old.pomoId); // from a sidebar still showing the old pomodoro
+  assert.equal(view.phase, "work");
+  assert.equal(view.pomoId, current.pomoId);
+  assert.equal(t.tasks["task-2"].completedAt, undefined);
+  assert.equal(t.logLines().length, 0);
+
+  assert.equal((await t.embed("finish", current.pomoId)).phase, "break");
+  assert.equal((await t.embed("stop", null)).phase, "idle"); // a break has no pomoId
+});
+
+test("\"Discard and start\" asks again if the running pomodoro changed while the question was open", async () => {
+  const t = setup();
+  t.addTask({ uuid: "task-2", content: "Other task" });
+  const answers = pendingAlerts(t);
+  await t.start();
+  const replacing = t.plugin.taskOption["🍅 Start Pomodoro"].call(t.plugin, t.app, { ...t.tasks["task-2"] });
+  await t.flush();
+  await t.embed("stop");
+  await t.start(); // a new pomodoro on task-1
+  const pomoId = t.plugin._state.pomoId;
+
+  answers[0]("replace");
+  await t.flush();
+  assert.equal(t.alerts.length, 2); // asked again about the new pomodoro
+  assert.equal(t.plugin._state.pomoId, pomoId);
+  answers[1]("replace");
+  await replacing;
+  assert.equal(t.plugin._state.task.uuid, "task-2");
+});
+
 test("a stale break-over alert doesn't restart a different task", async () => {
   const t = setup();
   t.addTask({ uuid: "task-2", content: "Other task" });

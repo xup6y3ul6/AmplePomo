@@ -93,7 +93,10 @@
       resume: () => this._resume(app),
       stop: () => this._stop(app),
     };
-    if (handlers[action]) await handlers[action]();
+    // The sidebar sends the pomoId it was showing. A command meant for another pomodoro
+    // (the timer moved on, e.g. on another device) is ignored; the sidebar gets the current view.
+    const stale = action !== "start" && action !== "again" && arg !== undefined && arg !== this._state.pomoId;
+    if (handlers[action] && !stale) await handlers[action]();
     return this._view(app, this._state);
   },
 
@@ -297,6 +300,9 @@
         if (openSidebar) await this._openTimer(app);
         return;
       }
+      // Only discard the pomodoro the question was about. If it changed meanwhile, start over.
+      await this._reconcile(app);
+      if (this._state.pomoId !== s.pomoId) return this._startWithConfirm(app, task, openSidebar);
     }
     await this._start(app, task, openSidebar);
   },
@@ -601,6 +607,7 @@
 
   _view(app, s) {
     return {
+      pomoId: s.pomoId,
       phase: s.phase,
       phaseStart: s.phaseStart,
       endsAt: s.endsAt,
@@ -861,7 +868,8 @@
 
   function call(action, arg) {
     lastSync = Date.now();
-    return window.callAmplenotePlugin(action, arg).then(apply).catch(function(e) { console.error(e); });
+    // Commands carry the pomodoro they're meant for (see onEmbedCall).
+    return window.callAmplenotePlugin(action, arg || state.pomoId).then(apply).catch(function(e) { console.error(e); });
   }
 
   function sync() {
