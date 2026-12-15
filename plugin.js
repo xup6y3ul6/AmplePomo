@@ -160,10 +160,12 @@
   _load(app) {
     const saved = this._saved(app);
     if (!this._state || (saved && (saved.updatedAt || 0) > (this._state.updatedAt || 0))) {
-      // The newer save wins, but keeps the log lines still pending here.
+      // The newer save wins, but keeps the log lines still pending here; if that changes them, they're saved again.
       const local = this._state ? this._state.pendingLogs : [];
       this._state = Object.assign(this._idleState(), saved);
-      this._set({ pendingLogs: this._pendingWith(app, local) });
+      const pending = this._pendingWith(app, local);
+      this._unsaved = pending.length !== this._state.pendingLogs.length || pending.some(entry => !this._state.pendingLogs.includes(entry));
+      this._set({ pendingLogs: pending });
     }
     const today = new Date(this._now()).toDateString();
     if (this._state.day !== today) this._set({ day: today, doneToday: 0, unripeToday: 0 });
@@ -214,6 +216,7 @@
     const saving = this._set({ updatedAt: Math.max(this._now(), (this._state.updatedAt || 0) + 1) });
     try {
       await app.setSetting(this.constants.STATE_KEY, JSON.stringify(saving));
+      if (this._state === saving) this._unsaved = false;
       return true;
     } catch (error) {
       if (!previous) throw error;
@@ -538,12 +541,10 @@
   // line (`newId`) is written right away, and the user is told if it fails; others wait a minute between tries.
   async _writeLogs(app, newId) {
     if (!newId) await this._settled(); // a settling pomodoro writes its own line (newId) without waiting for itself
-    const due = this._now() >= (this._retryAt || 0);
-    const todo = this._state.pendingLogs.filter(entry => due || entry.id === newId);
-    if (this._writing || !todo.length) return;
+    if (this._writing) return;
     this._writing = true;
-    const written = [];
-    for (const entry of todo) {
+    const due = this._now() >= (this._retryAt || 0), written = [];
+    for (const entry of due ? this._state.pendingLogs : this._state.pendingLogs.filter(entry => entry.id === newId)) {
       try {
         await this._writeLog(app, entry);
         written.push(entry.id);
@@ -556,9 +557,10 @@
     }
     this._writing = false;
     if (!newId) await this._settled();
-    // Go on from the newest state (it may have been saved meanwhile, here or elsewhere); save if lines were written.
+    // Go on from the newest state (it may have been saved meanwhile, here or elsewhere). Save it if lines were
+    // written, or if merging a newer save changed the pending lines (even if none could be written now).
     const pending = this._load(app).pendingLogs.filter(entry => !written.includes(entry.id));
-    if (pending.length < this._state.pendingLogs.length) {
+    if (pending.length < this._state.pendingLogs.length || this._unsaved) {
       this._set({ pendingLogs: pending });
       await this._persist(app);
     }

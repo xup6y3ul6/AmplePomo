@@ -468,15 +468,16 @@ test("a log line that keeps failing doesn't hold up the others, and is retried a
   assert.equal(days.length, 3);
 });
 
-test("a newer save keeps the lines still pending here, even when none could be written, and old commands don't act on it", async ctx => {
+test("a newer save keeps the lines still pending here, and saves them, even when none could be written, and old commands don't act on it", async ctx => {
   ctx.mock.method(console, "error", () => {});
   const pending = [{ id: "p-1", at: T0, line: "- 09:00 🍅 a 25m" }, { id: "p-2", at: T0, line: "- 09:00 🍅 b 25m" }];
-  for (const when of ["before", "while writing"]) {
+  for (const when of ["before", "while writing", "while waiting a minute to retry"]) {
     const t = setup();
     await t.start();
     t.plugin._set({ pendingLogs: pending });
     await t.plugin._persist(t.app);
-    if (when === "before") saveNewerWork(t);
+    if (when !== "while writing") saveNewerWork(t);
+    if (when === "while waiting a minute to retry") t.plugin._retryAt = Infinity;
     t.app.notes.dailyJot = async () => {
       if (when === "while writing") saveNewerWork(t);
       throw new Error("offline");
@@ -486,6 +487,8 @@ test("a newer save keeps the lines still pending here, even when none could be w
     assert.equal(t.plugin._state.pomoId, "NEW");
     assert.deepEqual(t.plugin._state.pendingLogs.map(entry => entry.id), ["p-1", "p-2"]);
     assert.equal(JSON.parse(t.app.settings.pomoState).pomoId, "NEW");
+    const reloaded = new Function(`return (${source})`)(); // e.g. the app was restarted
+    assert.deepEqual(reloaded._load(t.app).pendingLogs.map(entry => entry.id), ["p-1", "p-2"], when);
   }
 });
 
