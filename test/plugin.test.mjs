@@ -520,6 +520,17 @@ test("renderEmbed returns HTML with the initial state", async () => {
   assert.match(html, /"phase":"work"/);
 });
 
+test("the sidebar's script parses, even with a task named like a closing script tag", async () => {
+  const t = setup({ taskContent: "Fix </script><b>" });
+  await t.start();
+  for (const dark of ["dark", "light"]) {
+    t.app.context.lightDarkMode = dark;
+    const scripts = [...(await t.plugin.renderEmbed(t.app)).matchAll(/<script>([\s\S]*?)<\/script>/g)];
+    assert.equal(scripts.length, 1);
+    new Function(scripts[0][1]);
+  }
+});
+
 
 test("lists today's scheduled tasks across domains, in start order, as plain text", async () => {
   const t = setup();
