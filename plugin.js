@@ -229,14 +229,8 @@
   },
 
   // Settling a pomodoro runs alone: other work awaits _settled() after its own awaits, so nothing sees it half-done.
-  _alone(settling) {
-    this._settling = settling.catch(() => {});
-    return settling;
-  },
-  async _settled() {
-    for (let settling; settling !== this._settling;) await (settling = this._settling);
-    return this._state;
-  },
+  _alone(settling) { this._settling = settling.catch(() => {}); return settling; },
+  async _settled() { for (let settling; settling !== this._settling;) await (settling = this._settling); return this._state; },
 
   // Once a day, forget the pomodoro counts of tasks that were checked off,
   // dismissed or deleted outside the plugin, so the saved state doesn't keep growing.
@@ -258,9 +252,8 @@
     }));
     // Read the counts again after the awaits: they may have changed meanwhile.
     const counts = Object.assign({}, (await this._settled()).counts);
-    const removed = gone.filter(uuid => uuid in counts);
-    if (!removed.length) return;
-    removed.forEach(uuid => delete counts[uuid]);
+    if (!gone.some(uuid => uuid in counts)) return;
+    gone.forEach(uuid => delete counts[uuid]);
     this._set({ counts });
     await this._persist(app);
   },
@@ -456,9 +449,8 @@
   },
 
   async _extend(app) {
-    const s = this._state;
+    const s = this._state, now = this._now();
     if (s.phase !== "pack") return;
-    const now = this._now();
     // Waiting for confirmation isn't work: shift the start forward by the time since time was up.
     this._set({ phase: "work", pomoStart: s.pomoStart + now - s.phaseStart, phaseStart: now, endsAt: now + this.constants.EXTEND_MINUTES * 60000 });
     await this._persist(app);
@@ -557,8 +549,7 @@
     }
     this._writing = false;
     if (!newId) await this._settled();
-    // Go on from the newest state (it may have been saved meanwhile, here or elsewhere). Save it if lines were
-    // written, or if merging a newer save changed the pending lines (even if none could be written now).
+    // Go on from the newest state; save it if lines were written, or if merging a newer save changed the pending lines.
     const pending = this._load(app, written).pendingLogs.filter(entry => !written.includes(entry.id));
     if (pending.length < this._state.pendingLogs.length || this._unsaved) {
       this._set({ pendingLogs: pending });
