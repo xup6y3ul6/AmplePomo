@@ -6,7 +6,7 @@ A task-linked Pomodoro timer for Amplenote. Start a pomodoro from any task in on
 - **Confirm when time's up**: a chime plays and you press "Pomodoro done ✓" to count it, or "+5 min" to keep going. If you don't confirm within the confirmation window, the pomodoro is logged as unripe 🫑 (unconfirmed) and doesn't count.
 - **Finish early**: if the task is done before time is up, press "✓ Task done". The pomodoro counts with the minutes actually worked, and the task is checked off.
 - **Not focused 🫑**: if you didn't really focus, mark the pomodoro as unripe. It's logged with 🫑 so you can look back on it, but it doesn't count, and there's no break.
-- **Automatic breaks**: a 5-minute break starts after each confirmed pomodoro, and every 4th one gets a 15-minute long break. When the break ends, the timer waits for you.
+- **Automatic breaks**: a 5-minute break starts after each pomodoro that counts (not after an unripe 🫑 one), and every 4th one gets a 15-minute long break. When the break ends, the timer waits for you.
 - **Log**: one line per pomodoro under `## Pomodoro Log` in today's Daily Jot. The plugin also counts pomodoros per task and shows the count in the sidebar and the floating timer.
 - **Split hint**: when a task reaches 6 🍅 (about 2.5 hours), you're asked whether to split it into smaller tasks.
 - **Floating timer**: an always-on-top mini window you can see from other apps.
@@ -93,7 +93,7 @@ A task can take many pomodoros. The plugin keeps a count per task without touchi
 
 Amplenote plugins can't send system notifications. You'll only notice that time is up if:
 
-- the sidebar is open: a chime plays, and repeats every 2 minutes while waiting for confirmation; or
+- the sidebar is open: a chime plays, and repeats every 2 minutes while waiting for confirmation. Browsers only allow sound after a click, so if you started from a task's `!` menu, click anywhere in the sidebar once, or the first chime may be silent; or
 - you're using Amplenote: a dialog pops up.
 
 If the sidebar is closed and you're away from Amplenote, you'll likely miss the confirmation window. The pomodoro is then logged as unripe (🫑 … unconfirmed, at the time it ended) and doesn't count; the task stays on the timer, so "🍅 One more" picks it up again. **Keep the sidebar open while the timer runs**, or use the floating timer.
@@ -111,12 +111,14 @@ In today's Daily Jot:
 - 14:25 🫑 Review PR ([note](https://www.amplenote.com/notes/...)) 25m unconfirmed · miaaz2-0qd3ut
 ```
 
-- Minutes are the time actually worked: "+5 min" extensions count, pauses and the time spent waiting for you to confirm don't.
+- Minutes are the time actually worked, rounded to the nearest minute (at least 1): "+5 min" extensions count, pauses and the time spent waiting for you to confirm don't.
 - ✅ means the task was finished with that pomodoro.
 - 🫑 … unfocused is an unripe pomodoro, marked "Not focused". It doesn't count.
 - 🫑 … unconfirmed is a pomodoro that wasn't confirmed within the confirmation window. It doesn't count either.
-- The code at the end identifies the pomodoro, so the same pomodoro is never logged twice. If a line can't be written (for example, the Daily Jot can't be reached), you're told, and AmplePomo writes it the next time it runs.
-- New lines go at the end of an existing `Pomodoro Log` section; if there isn't one, the section is added at the end of the note.
+- A pomodoro goes in the Daily Jot of the day it ended, even if you confirm it after midnight.
+- The code at the end identifies the pomodoro. AmplePomo looks for it before writing, which keeps a pomodoro from being logged twice; that can't be guaranteed if two devices log the same pomodoro at the same moment, or if the code was deleted.
+- New lines go at the end of an existing `Pomodoro Log` section; if there isn't one, the section is added at the end of the note. If the note has more than one, nothing is written until you merge them.
+- If a line can't be written, you're told. The line is kept (up to 20 of them, oldest dropped first), and AmplePomo tries again while it runs, at most once a minute.
 
 ## Settings
 
@@ -133,19 +135,19 @@ Enter numbers (minutes or pomodoros) on the plugin's settings page. Leave a sett
 
 The daily counts ("Today 🍅 × N · 🫑 × M") reset at midnight, and long breaks follow the 🍅 count.
 
-"Confirmation window minutes" used to be called "Pack window minutes". The old name still works if you set it before.
+"Confirmation window minutes" used to be called "Pack window minutes". The old name still works if you set it before: when "Confirmation window minutes" is empty or not valid, the old setting is used, and then the default.
 
 ## Using more than one device
 
-The timer's state is saved in the plugin's settings, which Amplenote syncs between your devices. Every save is time-stamped, and the newest one wins: if you start a pomodoro on your computer, your phone picks it up the next time AmplePomo runs there. How quickly that happens depends on Amplenote's settings sync, so the timer works best when you use it on one device at a time.
+The timer's state is saved in the plugin's settings, which Amplenote syncs between your devices. Every save is time-stamped, and the newest one wins: if you start a pomodoro on your computer, your phone picks it up the next time AmplePomo runs there. How quickly that happens depends on Amplenote's settings sync, so the timer works best when you use it on one device at a time. Two devices that settle the same pomodoro at the same moment may both log it.
 
 ## Your data
 
 AmplePomo runs entirely inside Amplenote and makes no network requests.
 
-- **Reads**: your tasks (to list today's scheduled tasks and to look up the task you start), and today's Daily Jot.
-- **Writes**: one line per finished pomodoro under `## Pomodoro Log` in today's Daily Jot, and the task's completion when you press "✓ Task done". The task's text is never changed.
-- **Stores**: the timer's state and a count of pomodoros per task, in the plugin's own settings (`pomoState`). Counts for tasks that were finished, dismissed or deleted are cleared once a day.
+- **Reads**: your tasks (to list today's scheduled tasks and to look up the task you start), and the Daily Jot of the day a pomodoro ended.
+- **Writes**: one line per finished pomodoro under `## Pomodoro Log` in the Daily Jot of the day it ended (an earlier day's, for a line written late), and the task's completion when you press "✓ Task done". The task's text is never changed.
+- **Stores**: the timer's state and a count of pomodoros per task, in the plugin's own settings (`pomoState`), which Amplenote syncs between your devices. Until a log line is written, its full text (task text and note link included) is kept there too. Counts for tasks that were finished, dismissed or deleted are cleared once a day.
 
 ## Development
 

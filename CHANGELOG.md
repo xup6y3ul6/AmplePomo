@@ -17,5 +17,5 @@ First public release.
 - Counts for tasks that were finished, dismissed or deleted outside the plugin are cleared once a day.
 - The "Pack window minutes" setting is now "Confirmation window minutes". The old name still works.
 - "Pomodoros before …" settings that would round to 0 are treated as 1. A setting that isn't a positive number, or is over 1440, uses its default.
-- Logged minutes are the time actually worked: "+5 min" extensions count, pauses and the wait for confirmation don't.
-- Each log line ends with its pomodoro's id, so a pomodoro is logged only once. A line that can't be written is kept and written later.
+- Logged minutes are the time actually worked, rounded (at least 1): "+5 min" extensions count, pauses and the wait for confirmation don't. A pomodoro is logged in the Daily Jot of the day it ended.
+- Each log line ends with its pomodoro's id, which AmplePomo checks before writing to avoid logging a pomodoro twice (not guaranteed when two devices log it at the same moment). A line that can't be written is kept in the plugin's settings (up to 20) and retried at most once a minute.
