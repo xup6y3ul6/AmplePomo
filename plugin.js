@@ -367,13 +367,13 @@
     const s = this._state;
     if ((s.phase !== "idle" && s.phase !== "break") || !s.task) return;
     // The task may have been checked off, dismissed, deleted or renamed since.
-    const task = await app.getTask(s.task.uuid);
+    const task = await app.getTask(s.task.uuid).catch(error => ({ error }));
     if (this._load(app) !== s) return; // the state moved on meanwhile (here or on another device)
+    if (task && task.error) return this._notify(app, `Couldn't look up that task (${task.error.message}). Please try again.`);
     if (!task || task.completedAt || task.dismissedAt) {
       this._set({ task: null });
       await this._persist(app);
-      this._notify(app, "That task was checked off, dismissed or deleted, so there's nothing to continue.");
-      return;
+      return this._notify(app, "That task was checked off, dismissed or deleted, so there's nothing to continue.");
     }
     await this._start(app, this._taskRef({ ...task, uuid: s.task.uuid }), openSidebar);
   },

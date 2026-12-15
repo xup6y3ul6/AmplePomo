@@ -1374,6 +1374,17 @@ test("continuing a task doesn't overwrite a pomodoro started elsewhere while the
   assert.equal(JSON.parse(t.app.settings.pomoState).pomoId, "NEW");
 });
 
+test("continuing a task that can't be looked up says so and keeps the task", async () => {
+  const t = setup();
+  await t.start();
+  await t.embed("unripe");
+  t.app.getTask = async () => { throw new Error("offline"); };
+  const view = await t.embed("again");
+  assert.equal(view.phase, "idle");
+  assert.equal(t.plugin._state.task.uuid, "task-1");
+  assert.match(t.alerts.at(-1).message, /Couldn't look up that task \(offline\)/);
+});
+
 test("\"Discard and start\" asks again if the running pomodoro changed while the question was open", async () => {
   const t = setup();
   t.addTask({ uuid: "task-2", content: "Other task" });
