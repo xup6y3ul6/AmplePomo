@@ -686,6 +686,26 @@ test("a saved state that isn't valid is ignored with a warning, and the timer st
   assert.equal(warn.mock.callCount(), 5);
 });
 
+test("a saved state missing what its phase needs, or with odd counts, is ignored", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const work = { phase: "work", pomoId: "p", pomoStart: T0, phaseStart: T0, endsAt: T0 + 25 * MINUTE, counts: {}, updatedAt: T0 };
+  for (const bad of [{ pomoStart: null }, { pomoId: null }, { phaseStart: null }, { counts: { "task-1": "2" } }, { counts: [] },
+    { counts: { "task-1": -1 } }, { doneToday: 1.5 }]) {
+    const t = setup({ settings: { pomoState: JSON.stringify({ ...work, ...bad }) } });
+    assert.equal((await t.embed("state")).phase, "idle", JSON.stringify(bad));
+  }
+});
+
+test("a broken pending log line is dropped on its own", async ctx => {
+  const warn = ctx.mock.method(console, "warn", () => {});
+  const pendingLogs = [null, { id: "", at: T0, line: "x" }, { id: "p-1", at: T0, line: "- 08:00 🍅 Earlier 25m" }];
+  const t = setup({ settings: { pomoState: JSON.stringify({ phase: "idle", counts: { "task-1": 2 }, pendingLogs, updatedAt: T0 }) } });
+  await t.embed("state");
+  assert.deepEqual(t.logLines(), ["- 08:00 🍅 Earlier 25m"]);
+  assert.equal(t.plugin._count("task-1"), 2);
+  assert.ok(warn.mock.callCount() >= 1);
+});
+
 test("starting without a sidebar (mobile) explains the deadline", async () => {
   const t = setup();
   t.sidebar.available = false;

@@ -174,14 +174,21 @@
     try {
       const saved = JSON.parse(raw);
       // Valid JSON isn't necessarily a valid state: check what the timer relies on.
-      const time = key => saved[key] == null || Number.isFinite(saved[key]);
+      // Fields older versions didn't save may be missing; the defaults fill them in.
+      const has = (key, test) => saved[key] == null || test(saved[key]);
+      const count = n => Number.isInteger(n) && n >= 0;
+      const active = saved && saved.phase !== "idle", working = saved && (saved.phase === "work" || saved.phase === "pack");
       const valid = saved && ["idle", "work", "pack", "break"].includes(saved.phase) &&
-        saved.counts && typeof saved.counts === "object" &&
-        (!("pendingLogs" in saved) || Array.isArray(saved.pendingLogs)) &&
-        ["pomoStart", "phaseStart", "endsAt", "pausedRemaining", "updatedAt"].every(time) &&
-        (saved.phase === "idle" || Number.isFinite(saved.endsAt));
+        saved.counts && typeof saved.counts === "object" && !Array.isArray(saved.counts) && Object.values(saved.counts).every(count) &&
+        has("doneToday", count) && has("unripeToday", count) && has("pendingLogs", Array.isArray) &&
+        ["pomoStart", "phaseStart", "endsAt", "pausedRemaining", "updatedAt"].every(key => has(key, Number.isFinite)) &&
+        (!active || (Number.isFinite(saved.endsAt) && Number.isFinite(saved.phaseStart))) &&
+        (!working || (Number.isFinite(saved.pomoStart) && typeof saved.pomoId === "string" && saved.pomoId !== ""));
       if (!valid) throw new Error("not a valid state");
-      return saved;
+      // A broken pending log line is dropped on its own, without the rest of the state.
+      const logs = (saved.pendingLogs || []).filter(e => e && typeof e.id === "string" && e.id && Number.isFinite(e.at) && typeof e.line === "string");
+      if (logs.length < (saved.pendingLogs || []).length) console.warn("AmplePomo: ignoring unreadable pending log lines");
+      return Object.assign(saved, { pendingLogs: logs });
     } catch (error) {
       if (!this._warnedUnreadable) console.error("AmplePomo: ignoring unreadable state", error);
       this._warnedUnreadable = true;
