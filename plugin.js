@@ -699,6 +699,7 @@
   }
   body[data-phase="pack"] .time { animation: blink 1.2s ease-in-out infinite; }
   @keyframes blink { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { body[data-phase="pack"] .time { animation: none; } .ring .bar { transition: none; } }
   .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 20px; }
   button {
     font: inherit; font-size: 14px; padding: 8px 16px; border-radius: 999px; cursor: pointer;
@@ -724,14 +725,14 @@
 </style>
 </head>
 <body>
-  <div class="label" id="label"></div>
+  <div class="label" id="label" aria-live="polite"></div>
   <div class="task" id="task"></div>
   <div class="ring">
     <svg width="200" height="200">
       <circle class="track" cx="100" cy="100" r="88"/>
       <circle class="bar" id="bar" cx="100" cy="100" r="88"/>
     </svg>
-    <div class="time" id="time"></div>
+    <div class="time" id="time" role="timer"></div>
   </div>
   <div class="controls" id="controls"></div>
   <div class="today" id="today"></div>
@@ -860,7 +861,8 @@
 
   function render() {
     document.body.dataset.phase = state.phase;
-    byId("label").textContent = label();
+    // Only touch the label when it changes, so screen readers announce phase changes, not ticks.
+    if (byId("label").textContent !== label()) byId("label").textContent = label();
     byId("task").textContent = taskLine();
     byId("time").textContent = state.phase === "idle" ? "--:--" : format(remaining());
     byId("bar").style.strokeDashoffset = CIRCUMFERENCE * (1 - progress());
@@ -935,7 +937,7 @@
     var g = pip.canvas.getContext("2d"), w = pip.canvas.width, h = pip.canvas.height;
     var font = 'system-ui, -apple-system, "Segoe UI", sans-serif';
     var color = { work: COLORS.work, pack: COLORS.pack, "break": COLORS["break"] }[state.phase] || COLORS.muted;
-    var flash = state.phase === "pack" && Math.floor(Date.now() / 1000) % 2 === 0;
+    var flash = state.phase === "pack" && !matchMedia("(prefers-reduced-motion: reduce)").matches && Math.floor(Date.now() / 1000) % 2 === 0;
     var fg = flash ? "#fff" : COLORS.fg, muted = flash ? "#fff" : COLORS.muted;
     g.fillStyle = flash ? color : COLORS.bg;
     g.fillRect(0, 0, w, h);
