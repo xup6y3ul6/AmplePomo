@@ -589,6 +589,15 @@ test("the app option explains when nothing is scheduled today", async () => {
   assert.match(t.alerts[0].message, /No tasks are scheduled/);
 });
 
+test("the app option says so when today's tasks can't be looked up", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  t.app.getTaskDomains = async () => { throw new Error("offline"); };
+  assert.equal(await t.embed("tasks"), null);
+  await t.plugin.appOption["Start a task from today"].call(t.plugin, t.app);
+  assert.match(t.alerts[0].message, /Couldn't load today's tasks/);
+});
+
 test("finishing the task early counts the pomodoro and checks the task off", async () => {
   const t = setup();
   await t.start();

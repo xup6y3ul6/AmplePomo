@@ -24,8 +24,9 @@
     "Start a task from today": async function(app) {
       await this._reconcile(app);
       const tasks = await this._todayTasks(app);
-      if (!tasks.length) {
-        await app.alert("No tasks are scheduled for today. You can also start from any task's ! menu → \"🍅 Start Pomodoro\".");
+      if (!tasks || !tasks.length) {
+        await app.alert(`${tasks ? "No tasks are scheduled for today." : "Couldn't load today's tasks."} ` +
+          "You can also start from any task's ! menu → \"🍅 Start Pomodoro\".");
         return;
       }
       const uuid = await app.prompt("Which task do you want to work on?", {
@@ -590,7 +591,8 @@
       .trim();
   },
 
-  // Unfinished tasks whose start time falls on today, across all task domains, by start time.
+  // Unfinished tasks whose start time falls on today, across all task domains, by start time;
+  // null if they couldn't be looked up.
   async _todayTasks(app) {
     try {
       const dayStart = new Date(this._now());
@@ -626,7 +628,7 @@
         }));
     } catch (error) {
       console.error("AmplePomo: failed to list today's tasks", error);
-      return [];
+      return null;
     }
   },
 
@@ -854,8 +856,9 @@
   function loadTasks() {
     lastTasksLoad = Date.now();
     window.callAmplenotePlugin("tasks").then(function(list) {
-      tasks = list || [];
+      tasks = list;
       renderTasks();
+      if (!list) byId("tasks").appendChild(element("div", "empty", "Couldn't load today's tasks"));
     }).catch(function(e) { console.error(e); });
   }
 
