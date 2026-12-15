@@ -97,9 +97,10 @@
       resume: () => this._resume(app),
       stop: () => this._stop(app),
     };
-    // The sidebar sends the pomoId it was showing. A command meant for another pomodoro
-    // (the timer moved on, e.g. on another device) is ignored; the sidebar gets the current view.
-    const stale = action !== "start" && action !== "again" && arg !== undefined && arg !== this._state.pomoId;
+    // Commands carry the pomoId the sidebar was showing. One without it, or meant for another
+    // pomodoro (the timer moved on, e.g. on another device), is ignored and the sidebar gets the
+    // current view. "start" names its task instead, and asks before replacing a running pomodoro.
+    const stale = action !== "start" && arg !== this._state.pomoId;
     if (Object.hasOwn(handlers, action) && !stale) await handlers[action]();
     return this._view(app, this._state);
   },
@@ -138,7 +139,7 @@
   _idleState() {
     return {
       phase: "idle",         // idle | work | pack (time's up, waiting for confirmation) | break
-      pomoId: null,          // identifies the running pomodoro, so a stale alert can't act on a newer one
+      pomoId: null,          // the latest pomodoro, kept through its break and after, so a stale command can't act on a newer one
       pomoStart: null,       // when the current pomodoro started (shifted by pauses); used for logged minutes
       phaseStart: null,      // when the current phase started; used for the progress ring
       endsAt: null,          // work/break: phase end; pack: confirmation deadline
@@ -196,7 +197,7 @@
   },
 
   _goIdle() {
-    this._set({ phase: "idle", pomoId: null, pomoStart: null, phaseStart: null, endsAt: null, pausedRemaining: null });
+    this._set({ phase: "idle", pomoStart: null, phaseStart: null, endsAt: null, pausedRemaining: null });
   },
 
   // Callers _set() and then _persist() with no await in between, so the stamp
@@ -357,7 +358,7 @@
     if ((s.phase !== "idle" && s.phase !== "break") || !s.task) return;
     // The task may have been checked off, dismissed, deleted or renamed since.
     const task = await app.getTask(s.task.uuid);
-    if (this._state.phase !== s.phase || this._state.task !== s.task) return;
+    if (this._load(app) !== s) return; // the state moved on meanwhile (here or on another device)
     if (!task || task.completedAt || task.dismissedAt) {
       this._set({ task: null });
       await this._persist(app);
@@ -394,7 +395,7 @@
       else counts[s.task.uuid] = count;
     }
     this._set({
-      phase: "break", pomoId: null, pomoStart: null, phaseStart: now, endsAt: now + breakMs, pausedRemaining: null,
+      phase: "break", pomoStart: null, phaseStart: now, endsAt: now + breakMs, pausedRemaining: null,
       task: taskDone ? null : s.task, counts, doneToday, pendingLogs: this._pendingWith(entry),
     });
     if (!(await this._persist(app, s))) return;
