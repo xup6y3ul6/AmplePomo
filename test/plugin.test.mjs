@@ -358,7 +358,7 @@ test("a log line that couldn't be written is kept and written on a later reconci
   await t.embed("pack");
   await t.flush();
   assert.equal(t.logLines().length, 0);
-  assert.match(t.alerts.at(-1).message, /couldn't write to the Daily Jot \(offline\)\. AmplePomo will try again/);
+  assert.match(t.alerts.at(-1).message, /Couldn't write to the Daily Jot \(offline\)\. The line is kept, and AmplePomo will try again/);
   assert.equal(JSON.parse(t.app.settings.pomoState).pendingLogs.length, 1);
 
   await t.embed("state"); // still offline: kept, and no new alert
@@ -388,6 +388,7 @@ test("a retried log line that did get written the first time isn't written again
   await t.embed("pack");
   assert.equal(t.plugin._state.pendingLogs.length, 1);
   t.app.notes.dailyJot = dailyJot;
+  t.advance(1);
   await t.embed("state");
   assert.equal(t.logLines().length, 2);
   assert.equal(t.plugin._state.pendingLogs.length, 0);
@@ -408,7 +409,7 @@ function jotFixture(content, headings) {
 
 test("the log section is found like Amplenote finds it, and a section it can't pin down is never overwritten", async () => {
   const t = setup();
-  const entry = { id: "p1", at: t.clock.now, line: "- 09:25 🍅 x 25m · p1" };
+  const entry = { id: "p1", at: t.clock.now, line: "- 09:25 🍅 x 25m" };
   const write = async (content, headings) => {
     const jot = jotFixture(content, headings);
     await t.plugin._writeLog(jot.app, entry).catch(error => jot.calls.push(["error", error.message]));
@@ -490,6 +491,49 @@ test("writing pending lines keeps a newer timer saved meanwhile, and the lines s
   assert.equal(now.pomoId, "NEW");
   assert.deepEqual(now.pendingLogs.map(entry => entry.id), ["p-2"]);
   assert.deepEqual(t.logLines(), ["- 09:00 🍅 Earlier 25m"]);
+});
+
+test("if saving a settled pomodoro is refused, nothing changes and it can be tried again", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  await t.start();
+  t.advance(12);
+  const setSetting = t.app.setSetting;
+  t.app.setSetting = async () => { throw new Error("quota"); };
+  const view = await t.embed("finish");
+  await t.flush();
+  assert.equal(view.phase, "work");
+  assert.match(t.alerts.at(-1).message, /Couldn't save the timer \(quota\), so nothing changed/);
+  assert.equal(t.tasks["task-1"].completedAt, undefined);
+  assert.equal(t.logLines().length, 0);
+  assert.equal(JSON.parse(t.app.settings.pomoState).phase, "work");
+
+  t.app.setSetting = setSetting;
+  assert.equal((await t.embed("finish")).phase, "break");
+  assert.deepEqual(t.logLines(), ["- 09:12 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 12m ✅"]);
+});
+
+test("a settled pomodoro's log line is saved with it, so a reloaded plugin still writes it", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  const dailyJot = t.app.notes.dailyJot;
+  t.app.notes.dailyJot = async () => { throw new Error("closed"); }; // e.g. the app closed before the write
+  await t.start();
+  t.advance(25);
+  await t.embed("state");
+  const saves = [];
+  const setSetting = t.app.setSetting;
+  t.app.setSetting = async function(key, value) { saves.push(value); return setSetting.call(this, key, value); };
+  await t.embed("pack");
+  assert.equal(t.logLines().length, 0);
+
+  t.app.settings.pomoState = saves[0]; // the plugin stopped right after saving the settled state
+  t.app.notes.dailyJot = dailyJot;
+  const reloaded = new Function(`return (${source})`)();
+  reloaded._now = () => t.clock.now;
+  await reloaded.onEmbedCall(t.app, "state");
+  assert.equal(t.logLines().length, 1);
+  assert.deepEqual(JSON.parse(t.app.settings.pomoState).pendingLogs, []);
 });
 
 test("a deleted task doesn't break logging", async () => {

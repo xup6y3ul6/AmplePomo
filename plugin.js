@@ -200,10 +200,22 @@
   },
 
   // Callers _set() and then _persist() with no await in between, so the stamp
-  // below always belongs to the change being saved.
-  async _persist(app) {
-    this._set({ updatedAt: Math.max(this._now(), (this._state.updatedAt || 0) + 1) });
-    await app.setSetting(this.constants.STATE_KEY, JSON.stringify(this._state));
+  // below always belongs to the change being saved. Given `previous` (the state before
+  // that change), a refused save puts it back, unless something newer happened meanwhile,
+  // asks the user to try again and returns false. (If the save did land despite the error,
+  // the saved copy is newer and wins on the next load.)
+  async _persist(app, previous) {
+    const saving = this._set({ updatedAt: Math.max(this._now(), (this._state.updatedAt || 0) + 1) });
+    try {
+      await app.setSetting(this.constants.STATE_KEY, JSON.stringify(saving));
+      return true;
+    } catch (error) {
+      if (!previous) throw error;
+      if (this._state === saving) this._state = previous;
+      console.error("AmplePomo: couldn't save", error);
+      this._notify(app, `🍅 Couldn't save the timer (${error.message}), so nothing changed. Please try again.`);
+      return false;
+    }
   },
 
   // Once a day, forget the pomodoro counts of tasks that were checked off,
@@ -276,14 +288,14 @@
       // noticed hours later, so it's logged at the moment time was up, and only
       // counts toward today's 🫑 if that was today.
       const timeUp = s.phase === "pack" ? s.phaseStart : s.endsAt;
-      const minutes = this._workedMinutes(s, timeUp);
       const sameDay = new Date(timeUp).toDateString() === s.day;
+      const entry = this._logEntry(s, timeUp, this.constants.UNRIPE, " unconfirmed");
       this._goIdle();
-      if (sameDay) this._set({ unripeToday: (s.unripeToday || 0) + 1 });
+      this._set({ unripeToday: (s.unripeToday || 0) + (sameDay ? 1 : 0), pendingLogs: this._pendingWith(entry) });
       await this._persist(app);
       this._notify(app, `${this.constants.UNRIPE} The pomodoro that ended at ${this._clock(timeUp)} wasn't confirmed within ` +
         `${Math.round(cfg.packMs / 60000)} minutes, so it was logged as unripe and doesn't count.`);
-      await this._logToDailyJot(app, s.task, minutes, timeUp, { marker: this.constants.UNRIPE, suffix: " unconfirmed", id: s.pomoId });
+      await this._writeLogs(app, true);
     } else if (s.phase === "break") {
       this._goIdle();
       await this._persist(app);
@@ -372,7 +384,7 @@
     const s = this._state;
     const cfg = this._config(app);
     const now = this._now();
-    const minutes = this._workedMinutes(s, now);
+    const entry = this._logEntry(s, now, this.constants.TOMATO, "");
     const doneToday = s.doneToday + 1;
     const breakMs = doneToday % cfg.longEvery === 0 ? cfg.longMs : cfg.shortMs;
     const counts = Object.assign({}, s.counts);
@@ -383,17 +395,15 @@
     }
     this._set({
       phase: "break", pomoId: null, pomoStart: null, phaseStart: now, endsAt: now + breakMs, pausedRemaining: null,
-      task: taskDone ? null : s.task, counts, doneToday,
+      task: taskDone ? null : s.task, counts, doneToday, pendingLogs: this._pendingWith(entry),
     });
-    await this._persist(app);
+    if (!(await this._persist(app, s))) return;
 
     const checkedOff = taskDone && await this._completeTask(app, s.task, now);
+    // The line gets its ✅ only once the task really is checked off.
+    if (checkedOff) this._set({ pendingLogs: this._state.pendingLogs.map(e => e.id === entry.id ? { ...e, line: `${e.line} ✅` } : e) });
     if (taskDone && !checkedOff && s.task) await this._keepUnfinishedTask(app, s.task, count, now);
-    await this._logToDailyJot(app, s.task, minutes, now, {
-      marker: this.constants.TOMATO,
-      suffix: checkedOff ? " ✅" : "",
-      id: s.pomoId,
-    });
+    await this._writeLogs(app, true);
     if (!taskDone) this._splitHint(app, cfg, count);
   },
 
@@ -413,13 +423,11 @@
   async _unripe(app) {
     const s = this._state;
     if (s.phase !== "work" && s.phase !== "pack") return;
-    const now = this._now();
-    const minutes = this._workedMinutes(s, now);
+    const entry = this._logEntry(s, this._now(), this.constants.UNRIPE, " unfocused");
     // Settle before the first await, so the pomodoro can't be settled twice.
     this._goIdle();
-    this._set({ unripeToday: (s.unripeToday || 0) + 1 });
-    await this._persist(app);
-    await this._logToDailyJot(app, s.task, minutes, now, { marker: this.constants.UNRIPE, suffix: " unfocused", id: s.pomoId });
+    this._set({ unripeToday: (s.unripeToday || 0) + 1, pendingLogs: this._pendingWith(entry) });
+    if (await this._persist(app, s)) await this._writeLogs(app, true);
   },
 
   // Minutes worked on the current pomodoro, excluding pauses and waiting for confirmation (at least 1).
@@ -470,25 +478,19 @@
   // Logging
   // ===========================================================================
 
-  // The line ends with the pomodoro's id, so it's never written twice (by a retry, or by
-  // another device settling the same pomodoro). A line that can't be written is kept in
-  // the state and retried on the next _reconcile.
-  async _logToDailyJot(app, task, minutes, now, { marker, suffix, id }) {
-    const taskPart = task
-      ? ` ${task.text}${task.noteUUID ? ` ([note](https://www.amplenote.com/notes/${task.noteUUID}))` : ""}`
+  // The Daily Jot line for the pomodoro in `s` (the state before settling it), as of `at`.
+  // Settling saves it in pendingLogs, together with the new state, and then writes it, so it
+  // isn't lost if writing fails or the plugin stops in between. Once written, it ends with
+  // the pomodoro's id, which keeps it from being written twice.
+  _logEntry(s, at, marker, suffix) {
+    const taskPart = s.task
+      ? ` ${s.task.text}${s.task.noteUUID ? ` ([note](https://www.amplenote.com/notes/${s.task.noteUUID}))` : ""}`
       : "";
-    const entry = { id, at: now, line: `- ${this._clock(now)} ${marker}${taskPart} ${minutes}m${suffix} · ${id}` };
-    try {
-      await this._writeLog(app, entry);
-    } catch (error) {
-      console.error("AmplePomo: failed to log to Daily Jot", error);
-      this._notify(app, `🍅 Done, but couldn't write to the Daily Jot (${error.message}). AmplePomo will try again later.`);
-      this._set({ pendingLogs: this._pendingWith(entry) });
-      await this._persist(app);
-    }
+    return { id: s.pomoId, at, line: `- ${this._clock(at)} ${marker}${taskPart} ${this._workedMinutes(s, at)}m${suffix}` };
   },
 
-  async _writeLog(app, { id, at, line }) {
+  async _writeLog(app, { id, at, line: text }) {
+    const line = `${text} · ${id}`;
     // The Daily Jot may not exist yet (nobody has opened it that day). The note
     // interface still works then, and creates the note on the first write, so
     // go through it rather than through jot.uuid, which a future note doesn't have.
@@ -520,9 +522,10 @@
   },
 
   // Writes the pending log lines one by one: one that fails stays pending without holding up
-  // the others, and the next try waits a minute. Returns the last error, if any.
-  async _writeLogs(app) {
-    if (this._writing || this._now() < (this._retryAt || 0) || !this._state.pendingLogs.length) return;
+  // the others, and the next try waits a minute (unless a pomodoro was just settled, which
+  // also tells the user when a line can't be written).
+  async _writeLogs(app, settling) {
+    if (this._writing || (!settling && this._now() < (this._retryAt || 0)) || !this._state.pendingLogs.length) return;
     this._writing = true;
     const local = this._state.pendingLogs, written = [];
     let failure = null;
@@ -537,6 +540,9 @@
     }
     this._retryAt = failure ? this._now() + 60000 : 0;
     this._writing = false;
+    if (failure && settling) {
+      this._notify(app, `🍅 Couldn't write to the Daily Jot (${failure.message}). The line is kept, and AmplePomo will try again.`);
+    }
     if (written.length) {
       // The state may have moved on meanwhile (here or on another device): start from the newest,
       // keep every line still pending in it or here, and drop only the ones just written.
@@ -545,7 +551,6 @@
       this._set({ pendingLogs: pending.filter(entry => !written.includes(entry.id)) });
       await this._persist(app);
     }
-    return failure;
   },
 
   // Returns the markdown of each section whose heading reads `heading`. As in Amplenote, a
