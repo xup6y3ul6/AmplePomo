@@ -168,7 +168,15 @@
     if (!raw) return null;
     try {
       const saved = JSON.parse(raw);
-      return saved && typeof saved === "object" ? saved : null;
+      // Valid JSON isn't necessarily a valid state: check what the timer relies on.
+      const time = key => saved[key] == null || Number.isFinite(saved[key]);
+      const valid = saved && ["idle", "work", "pack", "break"].includes(saved.phase) &&
+        saved.counts && typeof saved.counts === "object" &&
+        (!("pendingLogs" in saved) || Array.isArray(saved.pendingLogs)) &&
+        ["pomoStart", "phaseStart", "endsAt", "pausedRemaining", "updatedAt"].every(time) &&
+        (saved.phase === "idle" || Number.isFinite(saved.endsAt));
+      if (!valid) throw new Error("not a valid state");
+      return saved;
     } catch (error) {
       if (!this._warnedUnreadable) console.error("AmplePomo: ignoring unreadable state", error);
       this._warnedUnreadable = true;

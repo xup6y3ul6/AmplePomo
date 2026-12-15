@@ -491,6 +491,17 @@ test("state survives a plugin reload", async () => {
   assert.equal(state.task.text, "Write report");
 });
 
+test("a saved state that isn't valid is ignored with a warning, and the timer starts idle", async ctx => {
+  const warn = ctx.mock.method(console, "error", () => {});
+  for (const bad of ["{", "[]", '{"phase":"work","counts":null}', '{"phase":"nap","counts":{}}', '{"phase":"work","counts":{},"endsAt":null}']) {
+    const t = setup({ settings: { pomoState: bad } });
+    const view = await t.embed("state");
+    assert.equal(view.phase, "idle", bad);
+    assert.equal(view.doneToday, 0);
+  }
+  assert.equal(warn.mock.callCount(), 5);
+});
+
 test("starting without a sidebar (mobile) explains the deadline", async () => {
   const t = setup();
   t.sidebar.available = false;
