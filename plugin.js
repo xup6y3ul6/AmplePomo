@@ -479,6 +479,8 @@
   // ===========================================================================
 
   // The Daily Jot line for the pomodoro in `s` (the state before settling it), as of `at`.
+  // It goes to the Daily Jot of the day time was up, so confirming just after midnight and
+  // settling as unconfirmed (maybe on another device) both look in the same note.
   // Settling saves it in pendingLogs, together with the new state, and then writes it, so it
   // isn't lost if writing fails or the plugin stops in between. Once written, it ends with
   // the pomodoro's id, which keeps it from being written twice.
@@ -486,7 +488,7 @@
     const taskPart = s.task
       ? ` ${s.task.text}${s.task.noteUUID ? ` ([note](https://www.amplenote.com/notes/${s.task.noteUUID}))` : ""}`
       : "";
-    return { id: s.pomoId, at, line: `- ${this._clock(at)} ${marker}${taskPart} ${this._workedMinutes(s, at)}m${suffix}` };
+    return { id: s.pomoId, at: s.phase === "pack" ? s.phaseStart : at, line: `- ${this._clock(at)} ${marker}${taskPart} ${this._workedMinutes(s, at)}m${suffix}` };
   },
 
   async _writeLog(app, { id, at, line: text }) {
@@ -497,7 +499,8 @@
     const jot = await app.notes.dailyJot(Math.floor(at / 1000));
     if (!jot) throw new Error("Daily Jot not found");
     const content = await jot.content();
-    if (content.includes(id)) return;
+    // Already there (written before, maybe by another device), even if its text was edited since.
+    if (content.split("\n").some(other => other.trimEnd().endsWith(` · ${id}`))) return;
 
     const bodies = this._sectionBodies(content, this.constants.LOG_HEADING);
     if (bodies.length) {

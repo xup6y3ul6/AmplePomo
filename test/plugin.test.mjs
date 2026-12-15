@@ -536,6 +536,39 @@ test("a settled pomodoro's log line is saved with it, so a reloaded plugin still
   assert.deepEqual(JSON.parse(t.app.settings.pomoState).pendingLogs, []);
 });
 
+test("a line counts as already written only if it ends with the pomodoro's id marker", async () => {
+  const t = setup();
+  const write = async content => {
+    const jot = jotFixture(content, ["Pomodoro Log"]);
+    await t.plugin._writeLog(jot.app, { id: "p1", at: T0, line: "- 09:25 🍅 x 25m" });
+    return jot.calls.length;
+  };
+  assert.equal(await write("## Pomodoro Log\n- 08:00 🍅 a 25m · p10\nabout p1 and xp1"), 1);
+  assert.equal(await write("## Pomodoro Log\n- 09:25 🍅 edited by hand · p1"), 0);
+});
+
+test("a pomodoro that ends before midnight is logged in that day's jot, even if confirmed after it", async () => {
+  const t = setup();
+  const days = [];
+  const dailyJot = t.app.notes.dailyJot;
+  t.app.notes.dailyJot = timestamp => { days.push(timestamp); return dailyJot(timestamp); };
+  t.advance(14 * 60 + 34);
+  await t.start(); // ends at 23:59
+  t.advance(25);
+  await t.embed("state");
+  const otherApp = { ...t.app, settings: { ...t.app.settings } };
+  const other = new Function(`return (${source})`)();
+  other._now = () => t.clock.now;
+  await other.onEmbedCall(otherApp, "state");
+
+  t.advance(2);
+  await t.embed("pack"); // 00:01
+  t.advance(10);
+  await other.onEmbedCall(otherApp, "state"); // unconfirmed there, at 23:59
+  assert.deepEqual(days, [at(23, 59), at(23, 59)]);
+  assert.deepEqual(t.logLines(), ["- 00:01 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 25m"]);
+});
+
 test("a deleted task doesn't break logging", async () => {
   const t = setup();
   await t.start();
