@@ -21,11 +21,12 @@
   },
 
   appOption: {
-    "Pomodoro: Start a task from today": async function(app) {
+    "Start a task from today": async function(app) {
       await this._reconcile(app);
       const tasks = await this._todayTasks(app);
-      if (!tasks.length) {
-        await app.alert("No tasks are scheduled for today. You can also start from any task's ! menu → \"🍅 Start Pomodoro\".");
+      if (!tasks || !tasks.length) {
+        await app.alert(`${tasks ? "No tasks are scheduled for today." : "Couldn't load today's tasks."} ` +
+          "You can also start from any task's ! menu → \"🍅 Start Pomodoro\".");
         return;
       }
       const uuid = await app.prompt("Which task do you want to work on?", {
@@ -37,32 +38,35 @@
       });
       if (uuid) await this._startByUUID(app, uuid);
     },
-    "Pomodoro: Open timer": async function(app) {
+    "Open timer": async function(app) {
       await this._reconcile(app);
       await this._openTimer(app);
     },
-    "Pomodoro: Confirm done ✓": {
-      check: async function(app) {
-        return (await this._reconcile(app)).phase === "pack";
+    "Confirm done ✓": {
+      check(app) {
+        return this._phaseNow(app) === "pack";
       },
       run: async function(app) {
+        await this._reconcile(app);
         await this._pack(app);
       },
     },
-    "Pomodoro: Not focused 🫑": {
-      check: async function(app) {
-        const phase = (await this._reconcile(app)).phase;
+    "Not focused 🫑": {
+      check(app) {
+        const phase = this._phaseNow(app);
         return phase === "work" || phase === "pack";
       },
       run: async function(app) {
-        await this._unripe(app);
+        await this._reconcile(app);
+        await this._alone(this._unripe(app));
       },
     },
-    "Pomodoro: Stop": {
-      check: async function(app) {
-        return (await this._reconcile(app)).phase !== "idle";
+    "Stop": {
+      check(app) {
+        return this._phaseNow(app) !== "idle";
       },
       run: async function(app) {
+        await this._reconcile(app);
         await this._stop(app);
       },
     },
@@ -87,13 +91,16 @@
       again: () => this._again(app, false),
       pack: () => this._pack(app),
       finish: () => this._finish(app),
-      unripe: () => this._unripe(app),
+      unripe: () => this._alone(this._unripe(app)),
       extend: () => this._extend(app),
       pause: () => this._pause(app),
       resume: () => this._resume(app),
       stop: () => this._stop(app),
     };
-    if (handlers[action]) await handlers[action]();
+    // Commands carry the token of the view they came from; one without it, or for a pomodoro or phase that
+    // has moved on (e.g. on another device), just gets the current view. "start" asks before replacing one.
+    const stale = action !== "start" && arg !== this._token(this._state);
+    if (Object.hasOwn(handlers, action) && !stale) await handlers[action]();
     return this._view(app, this._state);
   },
 
@@ -109,8 +116,9 @@
     // `names` lists the current setting name first, then older names it replaced.
     const read = (names, fallback) => {
       for (const name of [].concat(names)) {
-        const value = parseFloat(app.settings && app.settings[name]);
-        if (value > 0) return value;
+        // Number(), unlike parseFloat, rejects "25abc"; the cap (a day) also rules out Infinity.
+        const value = Number(app.settings && app.settings[name]);
+        if (value > 0 && value <= 1440) return value;
       }
       return fallback;
     };
@@ -130,7 +138,7 @@
   _idleState() {
     return {
       phase: "idle",         // idle | work | pack (time's up, waiting for confirmation) | break
-      pomoId: null,          // identifies the running pomodoro, so a stale alert can't act on a newer one
+      pomoId: null,          // the latest pomodoro, kept through its break and after, so a stale command can't act on a newer one
       pomoStart: null,       // when the current pomodoro started (shifted by pauses); used for logged minutes
       phaseStart: null,      // when the current phase started; used for the progress ring
       endsAt: null,          // work/break: phase end; pack: confirmation deadline
@@ -141,6 +149,7 @@
       unripeToday: 0,        // pomodoros marked "not focused" today; they don't count toward anything
       day: null,
       updatedAt: 0,          // when this state was last saved; the newest save wins across devices
+      pendingLogs: [],       // { id, at, line }: Daily Jot lines that couldn't be written yet
     };
   },
 
@@ -148,10 +157,14 @@
   // in app.settings replaces it only when it is newer: that is how a change made on
   // another device (or in another window) gets picked up. An older saved copy is
   // ignored, since setSetting isn't guaranteed to show up in app.settings right away.
-  _load(app) {
+  _load(app, written) {
     const saved = this._saved(app);
     if (!this._state || (saved && (saved.updatedAt || 0) > (this._state.updatedAt || 0))) {
+      // The newer save wins, but keeps the log lines still pending here; if that changes them, they're saved again.
+      const local = this._state ? this._state.pendingLogs : [];
       this._state = Object.assign(this._idleState(), saved);
+      const kept = this._state.pendingLogs, pending = this._set({ pendingLogs: this._pendingWith(local, written) }).pendingLogs;
+      this._unsaved = pending.length !== kept.length || pending.some(entry => !kept.includes(entry));
     }
     const today = new Date(this._now()).toDateString();
     if (this._state.day !== today) this._set({ day: today, doneToday: 0, unripeToday: 0 });
@@ -163,7 +176,21 @@
     if (!raw) return null;
     try {
       const saved = JSON.parse(raw);
-      return saved && typeof saved === "object" ? saved : null;
+      // Valid JSON isn't necessarily a valid state: check what the timer relies on (missing fields get defaults).
+      const has = (key, test) => saved[key] == null || test(saved[key]);
+      const count = n => Number.isInteger(n) && n >= 0;
+      const active = saved && saved.phase !== "idle", working = saved && (saved.phase === "work" || saved.phase === "pack");
+      const valid = saved && ["idle", "work", "pack", "break"].includes(saved.phase) &&
+        saved.counts && typeof saved.counts === "object" && !Array.isArray(saved.counts) && Object.values(saved.counts).every(count) &&
+        has("doneToday", count) && has("unripeToday", count) && has("pendingLogs", Array.isArray) &&
+        ["pomoStart", "phaseStart", "endsAt", "pausedRemaining", "updatedAt"].every(key => has(key, Number.isFinite)) &&
+        (!active || (Number.isFinite(saved.endsAt) && Number.isFinite(saved.phaseStart))) &&
+        (!working || (Number.isFinite(saved.pomoStart) && typeof saved.pomoId === "string" && saved.pomoId !== ""));
+      if (!valid) throw new Error("not a valid state");
+      // A broken pending log line is dropped on its own, without the rest of the state.
+      const logs = (saved.pendingLogs || []).filter(e => e && typeof e.id === "string" && e.id && Number.isFinite(e.at) && typeof e.line === "string");
+      if (logs.length < (saved.pendingLogs || []).length) console.warn("AmplePomo: ignoring unreadable pending log lines");
+      return Object.assign(saved, { pendingLogs: logs });
     } catch (error) {
       if (!this._warnedUnreadable) console.error("AmplePomo: ignoring unreadable state", error);
       this._warnedUnreadable = true;
@@ -179,15 +206,32 @@
   },
 
   _goIdle() {
-    this._set({ phase: "idle", pomoId: null, pomoStart: null, phaseStart: null, endsAt: null, pausedRemaining: null });
+    this._set({ phase: "idle", pomoStart: null, phaseStart: null, endsAt: null, pausedRemaining: null });
   },
 
-  // Callers _set() and then _persist() with no await in between, so the stamp
-  // below always belongs to the change being saved.
-  async _persist(app) {
-    this._set({ updatedAt: Math.max(this._now(), (this._state.updatedAt || 0) + 1) });
-    await app.setSetting(this.constants.STATE_KEY, JSON.stringify(this._state));
+  // Callers _set() then _persist() with no await between. Given `previous`, a refused save puts it back
+  // (unless the state moved on) and returns false; one that landed anyway is newer and wins on the next load.
+  async _persist(app, previous) {
+    const saving = this._set({ updatedAt: Math.max(this._now(), (this._state.updatedAt || 0) + 1) });
+    try {
+      await app.setSetting(this.constants.STATE_KEY, JSON.stringify(saving));
+      const dropped = this._state === saving && this._dropped; // dropped lines are reported once that's saved
+      if (dropped) this._notify(app, `🍅 ${dropped.length} unwritten Daily Jot line(s) from ${new Date(dropped[0].at).toDateString()} on were dropped.`);
+      if (this._state === saving) this._unsaved = this._dropped = null;
+      return true;
+    } catch (error) {
+      if (!previous) throw error;
+      const restored = this._state === saving;
+      if (restored) [this._state, this._dropped] = [previous, null];
+      console.error("AmplePomo: couldn't save", error);
+      this._notify(app, `🍅 Couldn't save the timer (${error.message})${restored ? ", so nothing changed. Please try again." : "."}`);
+      return false;
+    }
   },
+
+  // Settling a pomodoro runs alone: _settling is set until it's done (or failed), and after any await, other work
+  // waits `while (this._settling)` and then reads this._state with no await in between, so it never sees it half-done.
+  _alone(settling) { const done = this._settling = settling.catch(() => {}).then(() => { if (this._settling === done) this._settling = null; }); return settling; },
 
   // Once a day, forget the pomodoro counts of tasks that were checked off,
   // dismissed or deleted outside the plugin, so the saved state doesn't keep growing.
@@ -207,21 +251,29 @@
         // Keep the count if the task can't be looked up right now.
       }
     }));
-    // Read the counts again after the awaits: they may have changed meanwhile.
+    while (this._settling) await this._settling; // then read the counts again: they may have changed meanwhile
     const counts = Object.assign({}, this._state.counts);
-    const removed = gone.filter(uuid => uuid in counts);
-    if (!removed.length) return;
-    removed.forEach(uuid => delete counts[uuid]);
+    if (!gone.some(uuid => uuid in counts)) return;
+    gone.forEach(uuid => delete counts[uuid]);
     this._set({ counts });
     await this._persist(app);
   },
 
-  // Applies time-driven transitions. Idempotent; every entry point calls it first.
+  // The phase _reconcile would move to now, without saving, logging or alerting (for appOption checks).
+  _phaseNow(app) {
+    const s = this._load(app), now = this._now();
+    if (s.phase === "idle" || s.pausedRemaining != null || now < s.endsAt) return s.phase;
+    return s.phase === "work" && now < s.endsAt + this._config(app).packMs ? "pack" : "idle";
+  },
+
+  // Applies time-driven transitions. Idempotent; every entry point calls it first, the actions below don't.
   async _reconcile(app) {
+    while (this._settling) await this._settling;
     this._load(app);
     await this._pruneCounts(app);
-    const s = this._state;
-    const now = this._now();
+    await this._writeLogs(app);
+    while (this._settling) await this._settling;
+    const s = this._state, now = this._now();
     if (s.phase === "idle" || s.pausedRemaining != null || now < s.endsAt) return s;
 
     const cfg = this._config(app);
@@ -240,26 +292,22 @@
           { label: `Not focused ${this.constants.UNRIPE}`, value: "unripe" },
         ],
       }, async choice => {
-        await this._reconcile(app);
-        if (this._state.phase !== "pack" || this._state.pomoId !== pomoId) return;
-        if (choice === -1) return this._pack(app);
-        if (choice === "finish") return this._finish(app);
-        if (choice === "extend") return this._extend(app);
-        if (choice === "unripe") return this._unripe(app);
+        // Only while it's (still) time's up; onEmbedCall reconciles, and ignores the choice if this pomodoro is gone.
+        if (this._phaseNow(app) === "pack") await this.onEmbedCall(app, choice === -1 ? "pack" : choice, pomoId);
       });
     } else if (s.phase === "work" || s.phase === "pack") {
       // Not confirmed in time: log it as unripe, like "Not focused". This may only be
       // noticed hours later, so it's logged at the moment time was up, and only
       // counts toward today's 🫑 if that was today.
       const timeUp = s.phase === "pack" ? s.phaseStart : s.endsAt;
-      const minutes = this._workedMinutes(s, timeUp);
       const sameDay = new Date(timeUp).toDateString() === s.day;
+      const entry = this._logEntry(s, timeUp, this.constants.UNRIPE, " unconfirmed");
       this._goIdle();
-      if (sameDay) this._set({ unripeToday: (s.unripeToday || 0) + 1 });
-      await this._persist(app);
+      this._set({ unripeToday: (s.unripeToday || 0) + (sameDay ? 1 : 0), pendingLogs: this._pendingWith([entry]) });
+      await this._alone(this._persist(app));
       this._notify(app, `${this.constants.UNRIPE} The pomodoro that ended at ${this._clock(timeUp)} wasn't confirmed within ` +
         `${Math.round(cfg.packMs / 60000)} minutes, so it was logged as unripe and doesn't count.`);
-      await this._logToDailyJot(app, s.task, minutes, timeUp, { marker: this.constants.UNRIPE, suffix: " unconfirmed" });
+      await this._writeLogs(app, entry.id);
     } else if (s.phase === "break") {
       this._goIdle();
       await this._persist(app);
@@ -295,6 +343,9 @@
         if (openSidebar) await this._openTimer(app);
         return;
       }
+      // Only discard the pomodoro the question was about. If it changed meanwhile, start over.
+      await this._reconcile(app);
+      if (this._state.pomoId !== s.pomoId) return this._startWithConfirm(app, task, openSidebar);
     }
     await this._start(app, task, openSidebar);
   },
@@ -314,23 +365,29 @@
 
   // Next pomodoro on the same task, from idle or during a break (ending it early).
   async _again(app, openSidebar = true) {
-    await this._reconcile(app);
-    // Read this._state after the await: a concurrent call may have moved it on.
     const s = this._state;
-    if ((s.phase === "idle" || s.phase === "break") && s.task) await this._start(app, s.task, openSidebar);
+    if ((s.phase !== "idle" && s.phase !== "break") || !s.task) return;
+    // The task may have been checked off, dismissed, deleted or renamed since.
+    const task = await app.getTask(s.task.uuid).catch(error => ({ error }));
+    if (this._load(app) !== s) return; // the state moved on meanwhile (here or on another device)
+    if (task && task.error) return this._notify(app, `Couldn't look up that task (${task.error.message}). Please try again.`);
+    if (!task || task.completedAt || task.dismissedAt) {
+      this._set({ task: null });
+      await this._persist(app);
+      return this._notify(app, "That task was checked off, dismissed or deleted, so there's nothing to continue.");
+    }
+    await this._start(app, this._taskRef({ ...task, uuid: s.task.uuid }), openSidebar);
   },
 
   // "Pomodoro done ✓": the pomodoro counts, the task carries on.
-  async _pack(app) {
-    await this._reconcile(app);
-    if (this._state.phase === "pack") await this._complete(app, false);
+  _pack(app) {
+    if (this._state.phase === "pack") return this._alone(this._complete(app, false));
   },
 
   // "Task done ✓": the pomodoro counts (even if cut short) and the task gets checked off.
-  async _finish(app) {
-    await this._reconcile(app);
+  _finish(app) {
     const phase = this._state.phase;
-    if (phase === "work" || phase === "pack") await this._complete(app, true);
+    if (phase === "work" || phase === "pack") return this._alone(this._complete(app, true));
   },
 
   // Callers check the phase right before calling; the state change below runs
@@ -339,7 +396,7 @@
     const s = this._state;
     const cfg = this._config(app);
     const now = this._now();
-    const minutes = this._workedMinutes(s, now);
+    const entry = this._logEntry(s, now, this.constants.TOMATO, "");
     const doneToday = s.doneToday + 1;
     const breakMs = doneToday % cfg.longEvery === 0 ? cfg.longMs : cfg.shortMs;
     const counts = Object.assign({}, s.counts);
@@ -349,17 +406,16 @@
       else counts[s.task.uuid] = count;
     }
     this._set({
-      phase: "break", pomoId: null, pomoStart: null, phaseStart: now, endsAt: now + breakMs, pausedRemaining: null,
-      task: taskDone ? null : s.task, counts, doneToday,
+      phase: "break", pomoStart: null, phaseStart: now, endsAt: now + breakMs, pausedRemaining: null,
+      task: taskDone ? null : s.task, counts, doneToday, pendingLogs: this._pendingWith([entry]),
     });
-    await this._persist(app);
+    if (!(await this._persist(app, s))) return;
 
     const checkedOff = taskDone && await this._completeTask(app, s.task, now);
+    // The line gets its ✅ only once the task really is checked off.
+    if (checkedOff) this._set({ pendingLogs: this._state.pendingLogs.map(e => e.id === entry.id ? { ...e, line: `${e.line} ✅` } : e) });
     if (taskDone && !checkedOff && s.task) await this._keepUnfinishedTask(app, s.task, count, now);
-    await this._logToDailyJot(app, s.task, minutes, now, {
-      marker: this.constants.TOMATO,
-      suffix: checkedOff ? " ✅" : "",
-    });
+    await this._writeLogs(app, entry.id);
     if (!taskDone) this._splitHint(app, cfg, count);
   },
 
@@ -377,30 +433,27 @@
   // today's pomodoros, the task's count or the long-break cycle, and earns no
   // break. The task is kept, so "One more" can retry it right away.
   async _unripe(app) {
-    await this._reconcile(app);
     const s = this._state;
     if (s.phase !== "work" && s.phase !== "pack") return;
-    const now = this._now();
-    const minutes = this._workedMinutes(s, now);
+    const entry = this._logEntry(s, this._now(), this.constants.UNRIPE, " unfocused");
     // Settle before the first await, so the pomodoro can't be settled twice.
     this._goIdle();
-    this._set({ unripeToday: (s.unripeToday || 0) + 1 });
-    await this._persist(app);
-    await this._logToDailyJot(app, s.task, minutes, now, { marker: this.constants.UNRIPE, suffix: " unfocused" });
+    this._set({ unripeToday: (s.unripeToday || 0) + 1, pendingLogs: this._pendingWith([entry]) });
+    if (await this._persist(app, s)) await this._writeLogs(app, entry.id);
   },
 
-  // Minutes worked on the current pomodoro, excluding pauses (at least 1).
+  // Minutes worked on the current pomodoro, excluding pauses and waiting for confirmation (at least 1).
   _workedMinutes(s, now) {
-    // While paused, the clock stopped at endsAt - pausedRemaining.
-    const workedUntil = s.pausedRemaining != null ? s.endsAt - s.pausedRemaining : now;
+    // While paused, the clock stopped at endsAt - pausedRemaining; once time is up, at phaseStart.
+    const workedUntil = s.pausedRemaining != null ? s.endsAt - s.pausedRemaining : s.phase === "pack" ? s.phaseStart : now;
     return Math.max(1, Math.round((workedUntil - s.pomoStart) / 60000));
   },
 
   async _extend(app) {
-    await this._reconcile(app);
-    if (this._state.phase !== "pack") return;
-    const now = this._now();
-    this._set({ phase: "work", phaseStart: now, endsAt: now + this.constants.EXTEND_MINUTES * 60000 });
+    const s = this._state, now = this._now();
+    if (s.phase !== "pack") return;
+    // Waiting for confirmation isn't work: shift the start forward by the time since time was up.
+    this._set({ phase: "work", pomoStart: s.pomoStart + now - s.phaseStart, phaseStart: now, endsAt: now + this.constants.EXTEND_MINUTES * 60000 });
     await this._persist(app);
   },
 
@@ -427,6 +480,7 @@
 
   // Work/pack: discard this pomodoro without logging. Break: end it early.
   async _stop(app) {
+    if (this._state.phase === "idle") return;
     this._goIdle();
     await this._persist(app);
   },
@@ -435,49 +489,98 @@
   // Logging
   // ===========================================================================
 
-  async _logToDailyJot(app, task, minutes, now, { marker, suffix }) {
-    try {
-      // Today's Daily Jot may not exist yet (nobody has opened it today). The note
-      // interface still works then, and creates the note on the first write, so
-      // go through it rather than through jot.uuid, which a future note doesn't have.
-      const jot = await app.notes.dailyJot(Math.floor(now / 1000));
-      if (!jot) throw new Error("Daily Jot not found");
+  // The log line for the pomodoro in `s` (the state before settling it), as of `at`, for the Daily Jot of the
+  // day time was up. It's saved in pendingLogs with the settled state, then written ending with the
+  // pomodoro's id, which reduces duplicates.
+  _logEntry(s, at, marker, suffix) {
+    const taskPart = s.task
+      ? ` ${s.task.text}${s.task.noteUUID ? ` ([note](https://www.amplenote.com/notes/${s.task.noteUUID}))` : ""}`
+      : "";
+    return { id: s.pomoId, at: s.phase === "pack" ? s.phaseStart : at, line: `- ${this._clock(at)} ${marker}${taskPart} ${this._workedMinutes(s, at)}m${suffix}` };
+  },
 
-      const taskPart = task
-        ? ` ${task.text}${task.noteUUID ? ` ([note](https://www.amplenote.com/notes/${task.noteUUID}))` : ""}`
-        : "";
-      const line = `- ${this._clock(now)} ${marker}${taskPart} ${minutes}m${suffix}`;
-
-      const body = this._sectionBody(await jot.content(), this.constants.LOG_HEADING);
-      if (body == null) {
-        await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
-      } else {
-        const merged = body.trim() ? `${body.trimEnd()}\n${line}` : line;
-        await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } });
+  async _writeLog(app, { id, at, line: text }) {
+    const line = `${text} · ${id}`;
+    // The Daily Jot may not exist yet: the note interface creates it on the first write (jot.uuid would be missing).
+    const jot = await app.notes.dailyJot(Math.floor(at / 1000));
+    if (!jot) throw new Error("Daily Jot not found");
+    const content = await jot.content();
+    // Already there (written before, maybe by another device), even if its text was edited since.
+    if (content.split("\n").some(other => other.trimEnd().endsWith(` · ${id}`))) return;
+    // Only touch a log section this parser and Amplenote agree on (or agree there's none); never guess.
+    const { position, duplicate, body } = this._findSection(content, this.constants.LOG_HEADING);
+    if (content.trim()) {
+      const headings = (await jot.sections()).filter(section => section.heading).map(section => section.heading.text);
+      if (duplicate || headings.indexOf(this.constants.LOG_HEADING) !== position || headings.lastIndexOf(this.constants.LOG_HEADING) !== position) {
+        throw new Error(`couldn't tell which "${this.constants.LOG_HEADING}" section to add to; merge them, or make the heading plain text`);
       }
-    } catch (error) {
-      console.error("AmplePomo: failed to log to Daily Jot", error);
-      this._notify(app, `🍅 Done, but couldn't write to the Daily Jot: ${error.message}`);
+    }
+    // replaceContent returns false when Amplenote doesn't find the section: add one rather than lose the line.
+    const merged = body && body.trim() ? `${body.trimEnd()}\n${line}` : line;
+    if (body != null && (await jot.replaceContent(merged, { section: { heading: { text: this.constants.LOG_HEADING } } })) !== false) return;
+    await jot.insertContent(`## ${this.constants.LOG_HEADING}\n${line}\n`, { atEnd: true });
+  },
+
+  // The pending log lines plus `entries` (by id), minus those `written`, oldest first; the latest 20 are kept.
+  _pendingWith(entries, written = []) {
+    const pending = this._state.pendingLogs.concat(entries.filter(entry => !this._state.pendingLogs.some(other => other.id === entry.id)))
+      .filter(entry => !written.includes(entry.id)).sort((a, b) => a.at - b.at);
+    const dropped = pending.splice(0, pending.length - 20);
+    if (dropped.length) this._dropped = (this._dropped || []).concat(dropped);
+    return pending;
+  },
+
+  // Writes pending log lines one by one; one that fails stays pending without holding up the others. A new
+  // line (`newId`) is written right away, and the user is told if it fails; others wait a minute between tries.
+  async _writeLogs(app, newId) {
+    while (!newId && this._settling) await this._settling; // a settling pomodoro writes its own line (newId) at once
+    if (this._writing) return;
+    this._writing = true;
+    const due = this._now() >= (this._retryAt || 0), written = [];
+    for (const entry of due ? this._state.pendingLogs : this._state.pendingLogs.filter(entry => entry.id === newId)) {
+      try {
+        await this._writeLog(app, entry);
+        written.push(entry.id);
+      } catch (error) {
+        console.error("AmplePomo: failed to log to Daily Jot", error);
+        this._retryAt = this._now() + 60000;
+        if (entry.id === newId) this._notify(app, `🍅 Couldn't write to the Daily Jot of ${new Date(entry.at).toDateString()} ` +
+          `(${error.message}). The line is kept, and AmplePomo will try again.`);
+      }
+    }
+    this._writing = false;
+    while (!newId && this._settling) await this._settling;
+    // Go on from the newest state; save it if lines were written, or if merging a newer save changed the pending lines.
+    const pending = this._load(app, written).pendingLogs.filter(entry => !written.includes(entry.id));
+    if (pending.length < this._state.pendingLogs.length || this._unsaved) {
+      this._set({ pendingLogs: pending });
+      await this._persist(app);
     }
   },
 
-  // Returns the markdown under `heading` up to the next heading of the same or
-  // higher level, or null when the heading isn't there.
-  _sectionBody(markdown, heading) {
-    const lines = (markdown || "").split("\n");
-    const start = lines.findIndex(line => {
-      const match = line.match(/^(#{1,6})\s+(.*?)\s*$/);
-      return match && match[2] === heading;
-    });
-    if (start === -1) return null;
-    const level = lines[start].match(/^#+/)[0].length;
-    let end = start + 1;
-    while (end < lines.length) {
-      const match = lines[end].match(/^(#{1,6})\s/);
-      if (match && match[1].length <= level) break;
-      end++;
+  // The section headed `heading` (as plain text): its body, its heading's position among all headings (-1 if
+  // none), and whether another heading reads the same. As in Amplenote, a section ends at any heading or
+  // horizontal rule, and lines in a fenced code block (closed only by a matching fence) are neither.
+  _findSection(markdown, heading) {
+    let fence = null, headings = 0, position = -1, duplicate = false, body = null, lines = null;
+    for (const line of (markdown || "").split("\n")) {
+      const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      const code = fence || marker;
+      if (!fence && marker) fence = marker[1];
+      else if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      const match = !code && line.match(/^#{1,6}\s+(.*?)\s*$/);
+      if (match || (!code && /^ {0,3}([-*_])( *\1){2,} *$/.test(line))) {
+        lines = null;
+        if (match && match[1].replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|\*|_|`)(.+?)\1/g, "$2") === heading) {
+          if (position >= 0) duplicate = true;
+          else [position, lines] = [headings, body = []];
+        }
+        if (match) headings++;
+      } else if (lines) {
+        lines.push(line);
+      }
     }
-    return lines.slice(start + 1, end).join("\n");
+    return { position, duplicate, body: body && body.join("\n") };
   },
 
   // Checks the task off in Amplenote. The task text itself is left alone.
@@ -525,7 +628,8 @@
       .trim();
   },
 
-  // Unfinished tasks whose start time falls on today, across all task domains, by start time.
+  // Unfinished tasks whose start time falls on today, across all task domains, by start time;
+  // null if they couldn't be looked up.
   async _todayTasks(app) {
     try {
       const dayStart = new Date(this._now());
@@ -534,7 +638,16 @@
       dayEnd.setDate(dayEnd.getDate() + 1);
       const from = dayStart.getTime() / 1000, to = dayEnd.getTime() / 1000;
 
-      const domains = (await app.getTaskDomains()) || [];
+      // Domains overlap (one often covers every note): skip a domain whose notes are all in larger ones.
+      const seen = new Set();
+      const domains = ((await app.getTaskDomains()) || [])
+        .sort((a, b) => (b.notes || []).length - (a.notes || []).length)
+        .filter(domain => {
+          const notes = (domain.notes || []).map(note => note.uuid);
+          const covered = notes.length > 0 && notes.every(uuid => seen.has(uuid));
+          notes.forEach(uuid => seen.add(uuid));
+          return !covered;
+        });
       const lists = await Promise.all(domains.map(domain => app.getTaskDomainTasks(domain.uuid)));
       const byUUID = new Map();
       lists.forEach(tasks => (tasks || []).forEach(task => {
@@ -552,7 +665,7 @@
         }));
     } catch (error) {
       console.error("AmplePomo: failed to list today's tasks", error);
-      return [];
+      return null;
     }
   },
 
@@ -571,8 +684,14 @@
     return new Date(ms).toTimeString().slice(0, 5);
   },
 
+  // The latest pomodoro's id, marked on its break so its own pause or stop can't act there (else updatedAt).
+  _token(s) {
+    return `${s.phase === "break" ? "break:" : ""}${s.pomoId || s.updatedAt}`;
+  },
+
   _view(app, s) {
     return {
+      token: this._token(s),
       phase: s.phase,
       phaseStart: s.phaseStart,
       endsAt: s.endsAt,
@@ -624,6 +743,7 @@
   }
   body[data-phase="pack"] .time { animation: blink 1.2s ease-in-out infinite; }
   @keyframes blink { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { body[data-phase="pack"] .time { animation: none; } .ring .bar { transition: none; } }
   .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 20px; }
   button {
     font: inherit; font-size: 14px; padding: 8px 16px; border-radius: 999px; cursor: pointer;
@@ -649,14 +769,14 @@
 </style>
 </head>
 <body>
-  <div class="label" id="label"></div>
+  <div class="label" id="label" aria-live="polite"></div>
   <div class="task" id="task"></div>
   <div class="ring">
     <svg width="200" height="200">
       <circle class="track" cx="100" cy="100" r="88"/>
       <circle class="bar" id="bar" cx="100" cy="100" r="88"/>
     </svg>
-    <div class="time" id="time"></div>
+    <div class="time" id="time" role="timer"></div>
   </div>
   <div class="controls" id="controls"></div>
   <div class="today" id="today"></div>
@@ -778,14 +898,16 @@
   function loadTasks() {
     lastTasksLoad = Date.now();
     window.callAmplenotePlugin("tasks").then(function(list) {
-      tasks = list || [];
+      tasks = list;
       renderTasks();
+      if (!list) byId("tasks").appendChild(element("div", "empty", "Couldn't load today's tasks"));
     }).catch(function(e) { console.error(e); });
   }
 
   function render() {
     document.body.dataset.phase = state.phase;
-    byId("label").textContent = label();
+    // Only touch the label when it changes, so screen readers announce phase changes, not ticks.
+    if (byId("label").textContent !== label()) byId("label").textContent = label();
     byId("task").textContent = taskLine();
     byId("time").textContent = state.phase === "idle" ? "--:--" : format(remaining());
     byId("bar").style.strokeDashoffset = CIRCUMFERENCE * (1 - progress());
@@ -794,10 +916,12 @@
     drawPip();
   }
 
-  // Audio may only start after a user gesture, so the click handler creates the context early.
+  // Audio may only start after a user gesture, so every click creates or resumes the context.
+  // (Started from a task's ! menu, the first chime may stay silent until the sidebar is clicked.)
   function audio() {
     var Ctx = window.AudioContext || window.webkitAudioContext;
     if (!audio.ctx && Ctx) audio.ctx = new Ctx();
+    if (audio.ctx && audio.ctx.state === "suspended") audio.ctx.resume().catch(function() {});
     return audio.ctx;
   }
 
@@ -805,7 +929,6 @@
     try {
       var ctx = audio();
       if (!ctx) return;
-      if (ctx.state === "suspended") ctx.resume();
       [0, 0.35].forEach(function(offset) {
         var t = ctx.currentTime + offset;
         var osc = ctx.createOscillator(), gain = ctx.createGain();
@@ -833,7 +956,8 @@
 
   function call(action, arg) {
     lastSync = Date.now();
-    return window.callAmplenotePlugin(action, arg).then(apply).catch(function(e) { console.error(e); });
+    // Commands carry the pomodoro they're meant for (see onEmbedCall).
+    return window.callAmplenotePlugin(action, arg || state.token).then(apply).catch(function(e) { console.error(e); });
   }
 
   function sync() {
@@ -859,7 +983,7 @@
     var g = pip.canvas.getContext("2d"), w = pip.canvas.width, h = pip.canvas.height;
     var font = 'system-ui, -apple-system, "Segoe UI", sans-serif';
     var color = { work: COLORS.work, pack: COLORS.pack, "break": COLORS["break"] }[state.phase] || COLORS.muted;
-    var flash = state.phase === "pack" && Math.floor(Date.now() / 1000) % 2 === 0;
+    var flash = state.phase === "pack" && !matchMedia("(prefers-reduced-motion: reduce)").matches && Math.floor(Date.now() / 1000) % 2 === 0;
     var fg = flash ? "#fff" : COLORS.fg, muted = flash ? "#fff" : COLORS.muted;
     g.fillStyle = flash ? color : COLORS.bg;
     g.fillRect(0, 0, w, h);
@@ -926,7 +1050,17 @@
     pip.video.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;";
     document.body.appendChild(pip.video);
     pip.video.play().catch(function() {});
+    pip.video.addEventListener("leavepictureinpicture", closePip);
+    pip.video.addEventListener("error", closePip);
     return true;
+  }
+
+  // When the window closes or can't open: stop the stream and the redrawing. The next click sets them up again.
+  function closePip() {
+    if (!pip.video) return;
+    pip.video.srcObject.getTracks().forEach(function(track) { track.stop(); });
+    pip.video.remove();
+    pip = { canvas: null, video: null };
   }
 
   function togglePip() {
@@ -935,16 +1069,20 @@
       document.exitPictureInPicture().catch(function() {});
       return;
     }
+    if (pip.opening) return; // already on its way
     if (!setupPip()) {
       msg.textContent = "Picture-in-picture isn't available here.";
       return;
     }
+    pip.opening = true;
     var request = function() {
       pip.video.requestPictureInPicture().then(function() {
+        pip.opening = false;
         msg.textContent = "";
         updateMediaSession();
       }).catch(function(e) {
         msg.textContent = "Couldn't open the floating timer: " + (e && e.name) + " " + (e && e.message);
+        closePip();
       });
     };
     if (pip.video.readyState >= 1) request();
@@ -987,7 +1125,6 @@
   }
 
   byId("bar").style.strokeDasharray = CIRCUMFERENCE;
-  setupPip(); // set up early so a click can open the window right away
   render();
   startTicker();
 </script>
