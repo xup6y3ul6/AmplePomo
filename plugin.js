@@ -229,9 +229,9 @@
     }
   },
 
-  // Settling a pomodoro runs alone: other work awaits _settled() after its own awaits, so nothing sees it half-done.
-  _alone(settling) { this._settling = settling.catch(() => {}); return settling; },
-  async _settled() { for (let settling; settling !== this._settling;) await (settling = this._settling); return this._state; },
+  // Settling a pomodoro runs alone: _settling is set until it's done (or failed), and after any await, other work
+  // waits `while (this._settling)` and then reads this._state with no await in between, so it never sees it half-done.
+  _alone(settling) { const done = this._settling = settling.catch(() => {}).then(() => { if (this._settling === done) this._settling = null; }); return settling; },
 
   // Once a day, forget the pomodoro counts of tasks that were checked off,
   // dismissed or deleted outside the plugin, so the saved state doesn't keep growing.
@@ -251,8 +251,8 @@
         // Keep the count if the task can't be looked up right now.
       }
     }));
-    // Read the counts again after the awaits: they may have changed meanwhile.
-    const counts = Object.assign({}, (await this._settled()).counts);
+    while (this._settling) await this._settling; // then read the counts again: they may have changed meanwhile
+    const counts = Object.assign({}, this._state.counts);
     if (!gone.some(uuid => uuid in counts)) return;
     gone.forEach(uuid => delete counts[uuid]);
     this._set({ counts });
@@ -268,12 +268,12 @@
 
   // Applies time-driven transitions. Idempotent; every entry point calls it first, the actions below don't.
   async _reconcile(app) {
-    await this._settled();
+    while (this._settling) await this._settling;
     this._load(app);
     await this._pruneCounts(app);
     await this._writeLogs(app);
-    const s = await this._settled();
-    const now = this._now();
+    while (this._settling) await this._settling;
+    const s = this._state, now = this._now();
     if (s.phase === "idle" || s.pausedRemaining != null || now < s.endsAt) return s;
 
     const cfg = this._config(app);
@@ -533,7 +533,7 @@
   // Writes pending log lines one by one; one that fails stays pending without holding up the others. A new
   // line (`newId`) is written right away, and the user is told if it fails; others wait a minute between tries.
   async _writeLogs(app, newId) {
-    if (!newId) await this._settled(); // a settling pomodoro writes its own line (newId) without waiting for itself
+    while (!newId && this._settling) await this._settling; // a settling pomodoro writes its own line (newId) at once
     if (this._writing) return;
     this._writing = true;
     const due = this._now() >= (this._retryAt || 0), written = [];
@@ -549,7 +549,7 @@
       }
     }
     this._writing = false;
-    if (!newId) await this._settled();
+    while (!newId && this._settling) await this._settling;
     // Go on from the newest state; save it if lines were written, or if merging a newer save changed the pending lines.
     const pending = this._load(app, written).pendingLogs.filter(entry => !written.includes(entry.id));
     if (pending.length < this._state.pendingLogs.length || this._unsaved) {

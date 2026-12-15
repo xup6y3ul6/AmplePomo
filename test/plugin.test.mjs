@@ -657,6 +657,58 @@ test("a call that was already syncing waits for a pomodoro being settled before 
   assert.equal(t.logLines().length, 0);
 });
 
+// A reloaded plugin whose first sync of the day looks the counted task up, then a navigation and a finish at once.
+async function navigateWhileFinishing(t, setSetting = t.app.setSetting) {
+  await t.start();
+  t.advance(12);
+  const s = t.plugin._state;
+  t.app.settings.pomoState = JSON.stringify({ ...s, counts: { "task-1": 1 } });
+  const plugin = new Function(`return (${source})`)();
+  plugin._now = () => t.clock.now;
+  const getTask = t.app.getTask;
+  t.app.getTask = uuid => getTask(uuid).then(task => ({ ...task }));
+  t.app.setSetting = setSetting;
+  await Promise.all([plugin.onNavigate(t.app), plugin.onEmbedCall(t.app, "finish", s.pomoId)]);
+  return { plugin, pomoId: s.pomoId };
+}
+
+test("a navigation sync never logs a pomodoro whose settling save is refused", async ctx => {
+  ctx.mock.method(console, "error", () => {});
+  const t = setup();
+  const save = t.app.setSetting;
+  let saves = 0;
+  const { plugin, pomoId } = await navigateWhileFinishing(t, async function(...args) {
+    if (++saves === 1) throw new Error("disk");
+    return save.apply(this, args);
+  });
+  assert.equal(plugin._state.phase, "work");
+  assert.equal(t.task.completedAt, undefined);
+  assert.equal(t.logLines().length, 0);
+  t.advance(3);
+  await plugin.onEmbedCall(t.app, "finish", pomoId);
+  assert.ok(t.task.completedAt);
+  assert.deepEqual(t.logLines(), ["- 09:15 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 15m ✅"]);
+});
+
+test("a navigation sync during a finish doesn't write its line before the task is checked off", async () => {
+  const t = setup();
+  await navigateWhileFinishing(t);
+  assert.ok(t.task.completedAt);
+  assert.deepEqual(t.logLines(), ["- 09:12 🍅 Write report ([note](https://www.amplenote.com/notes/note-1)) 12m ✅"]);
+});
+
+test("time's up and a missed confirmation are announced once, even when a sync and the sidebar notice them together", async () => {
+  const t = setup();
+  await t.start();
+  t.advance(25);
+  await Promise.all([t.embed("state"), t.plugin.onNavigate(t.app)]);
+  t.advance(10);
+  await Promise.all([t.embed("state"), t.plugin.onNavigate(t.app)]);
+  const count = text => t.alerts.filter(alert => alert.message.includes(text)).length;
+  assert.deepEqual([count("Time's up"), count("wasn't confirmed")], [1, 1]);
+  assert.equal(t.logLines().length, 1);
+});
+
 test("a settled pomodoro's log line is saved with it, so a reloaded plugin still writes it", async ctx => {
   ctx.mock.method(console, "error", () => {});
   const t = setup();
